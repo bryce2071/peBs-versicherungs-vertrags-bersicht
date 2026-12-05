@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.0.3";
+const VERSION = "1.0.4";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 

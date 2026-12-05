@@ -153,3 +153,8 @@ def test_produkt_passt_zur_sparte():
 def test_schadennummer_ist_keine_vertragsnummer():
     assert auslesen.nummern("Schaden-Nr. 12345678901 vom 01.02.2026") == []
     assert auslesen.nummern("Versicherungs-Nr. 12345678901") == [(0, "12345678901")]
+
+
+def test_hauptfaelligkeit_jeweils():
+    f = auslesen.abschnitt_lesen("Kfz-Versicherung\nHauptfälligkeit: jeweils zum 01.01.\nBeitrag 300,00 EUR jährlich")
+    assert f["hauptfaelligkeit"] == "01-01"

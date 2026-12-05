@@ -108,3 +108,12 @@ def test_angebot_aendert_den_beitrag_nicht():
     kfz = next(v for v in vertraege.zusammenfuehren(belege, {}, HEUTE)["vertraege"] if v["nummer"] == "11122233344")
     assert kfz["jahresbeitrag"] == 760.0 and "schutzbrief" not in kfz["sparten"]
     assert any(d["art"] == "angebot" for d in kfz["dokumente"])
+
+
+def test_antrag_mit_vorvertrag_aendert_den_vertrag_nicht():
+    # Ein Antrag für einen Zweitwagen nennt die Nummer des Erstvertrags – seine Daten gehören nicht dorthin
+    belege = _belege() + [_beleg(14, "2025-02-20", "angebot", [
+        {"nummer": "11122233344", "sparten": ["kfz"], "hauptfaelligkeit": "08-28", "beginn": "2024-08-28",
+         "versicherer": "AXA"}])]
+    kfz = next(v for v in vertraege.zusammenfuehren(belege, {}, HEUTE)["vertraege"] if v["nummer"] == "11122233344")
+    assert kfz["hauptfaelligkeit"] != "08-28" and kfz["beginn"] == "2019-03-20"

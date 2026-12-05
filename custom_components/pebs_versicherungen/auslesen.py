@@ -593,8 +593,10 @@ def abschnitt_lesen(text: str, kopf: str = "", namen: dict[str, str] | None = No
               or _datum_nach(text, r"ablauftermins? zum", 10) or _datum_nach(text, r"ablauf der beitragszahlungsdauer", 10))
     if ablauf:
         f["ablauf"] = ablauf
-    hf = re.search(r"hauptf[äa]lligkeit:?\s*(\d{1,2})\.\s?(\d{1,2})\.?", text, re.IGNORECASE)
-    if hf:
+    # „Hauptfälligkeit: 01.01.“, „Hauptfälligkeit: jeweils zum 01.01.“, „Hauptfälligkeit ist der 1.1.“
+    hf = re.search(r"hauptf[äa]lligkeit:?\s*(?:ist\s+)?(?:jeweils\s+)?(?:(?:der|zum|am)\s+)?(\d{1,2})\.\s?(\d{1,2})\.?",
+                   text, re.IGNORECASE)
+    if hf and 1 <= int(hf.group(1)) <= 31 and 1 <= int(hf.group(2)) <= 12:
         f["hauptfaelligkeit"] = f"{int(hf.group(2)):02d}-{int(hf.group(1)):02d}"
     ende = (_datum_nach(text, r"storniert zum", 5) or _datum_nach(text, r"(?:vertrag|versicherung) endet (?:am|zum)", 5)
             or _datum_nach(text, r"gek[üu]ndigt zum", 5) or _datum_nach(text, r"aufgehoben zum", 5))
