@@ -1,0 +1,660 @@
+"""Verträge zusammenführen (ohne Home Assistant): aus vielen Belegen je Vertrag ein Bild mit Preisverlauf.
+
+Ein Vertrag taucht in vielen Dokumenten auf – Police, Beitragsrechnungen, Nachträge, Übersichten des Versicherers,
+Standmitteilungen. Zusammengehörig ist, was dieselbe Vertragsnummer trägt (in vergleichbarer Form, Lesefehler der
+Texterkennung werden zusammengelegt). Daraus entstehen:
+
+- der aktuelle Stand (Beitrag, Zahlweise, Status, Personen, Werte …) – das jüngste Dokument gewinnt,
+- der Preisverlauf (alle Beiträge mit Datum) und die Änderungen darin,
+- Vorgänger/Nachfolger (z. B. ein Paket wird auf ein neues Produkt mit neuer Nummer umgestellt).
+
+Eigene Angaben (``eingaben``) gehen immer vor: Personen zuordnen, Status setzen, Beitrag korrigieren, Verträge von
+Hand anlegen (Tagesgeld, Depot …), Dokumente zuordnen oder ignorieren.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import re
+from collections import Counter
+from typing import Any
+
+from . import wissen
+from .auslesen import _aehnlich, geschwister, jahresbeitrag, nummer_norm
+
+# Felder, die eine Eingabe überschreiben darf
+EINGABE_FELDER = (
+    "name", "versicherer", "produkt", "sparten", "personen", "status", "beitrag", "zahlweise", "beginn", "ablauf",
+    "ende", "hauptfaelligkeit", "kuendigung_monate", "objekt", "notiz", "sb", "summe", "wohnflaeche", "werte",
+    "ausgeblendet", "bank", "zins", "guthaben", "teile", "ratenzuschlag", "umfang", "verdiener",
+)
+STATUS = ("aktiv", "beitragsfrei", "gekuendigt", "beendet", "unklar", "unbestaetigt")
+
+
+def _heute(heute: str | None) -> str:
+    return heute or datetime.date.today().isoformat()
+
+
+def _tage(a: str | None, b: str | None) -> int | None:
+    try:
+        return (datetime.date.fromisoformat(str(b)[:10]) - datetime.date.fromisoformat(str(a)[:10])).days
+    except (TypeError, ValueError):
+        return None
+
+
+def plus_monate(iso: str, monate: int) -> str:
+    d = datetime.date.fromisoformat(str(iso)[:10])
+    m = d.month - 1 + monate
+    j = d.year + m // 12
+    m = m % 12 + 1
+    tag = min(d.day, [31, 29 if j % 4 == 0 and (j % 100 or j % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31,
+                      30, 31][m - 1])
+    return datetime.date(j, m, tag).isoformat()
+
+
+def vertrag_id(schluessel: str) -> str:
+    return "v_" + hashlib.sha1(schluessel.encode()).hexdigest()[:10]
+
+
+def dok_schluessel(beleg: dict[str, Any]) -> str:
+    return f"{beleg.get('quelle') or 'dok'}:{beleg.get('id')}"
+
+
+def _verwertbar(f: dict[str, Any]) -> bool:
+    """Ohne Nummer zählt ein Abschnitt nur mit Beitrag oder Werten (Bedingungswerke nennen viele Sparten)."""
+    if f.get("nummer"):
+        return True
+    return bool(f.get("beitrag") is not None or f.get("werte") or f.get("teile") or f.get("fonds"))
+
+
+def _sparten(f: dict[str, Any], beleg: dict[str, Any]) -> list[str]:
+    sp = list(f.get("sparten") or [])
+    if not sp and (f.get("versicherer") or beleg.get("versicherer")) == "Deutsche Rentenversicherung":
+        sp = ["drv"]
+    return sp
+
+
+def _gruppen_schluessel(f: dict[str, Any], beleg: dict[str, Any]) -> str:
+    if f.get("nummer"):
+        return "nr:" + nummer_norm(f["nummer"])
+    sp = _sparten(f, beleg)
+    haupt = sp[0] if sp else "sonstige"
+    vers = re.sub(r"[^a-z0-9]", "", str(f.get("versicherer") or beleg.get("versicherer") or "").lower()) or "unbekannt"
+    if f.get("objekt"):
+        return f"obj:{vers}:{haupt}:{f['objekt']}"
+    person = (f.get("personen") or ["haushalt"])[0]
+    return f"ohne:{vers}:{haupt}:{person}"
+
+
+# ---------------------------------------------------------------- Hauptfunktion
+
+def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | None = None,
+                    heute: str | None = None) -> dict[str, Any]:
+    """Belege → Verträge. ``belege`` = [{quelle, id, titel, datum, art, versicherer, vertraege, url}]."""
+    heute = _heute(heute)
+    eingaben = eingaben or {}
+    zuordnung: dict[str, str] = dict(eingaben.get("zuordnung") or {})
+    gruppen: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    roh_nummern: dict[str, Counter] = {}
+    dokumente: dict[str, dict[str, Any]] = {}
+
+    for beleg in belege:
+        dk = dok_schluessel(beleg)
+        dokumente[dk] = {"schluessel": dk, "quelle": beleg.get("quelle"), "id": beleg.get("id"),
+                         "titel": beleg.get("titel"), "datum": beleg.get("datum"), "art": beleg.get("art"),
+                         "versicherer": beleg.get("versicherer"), "url": beleg.get("url"), "vertraege": []}
+        if zuordnung.get(dk) == "ignorieren":
+            dokumente[dk]["ignoriert"] = True
+            continue
+        for f in beleg.get("vertraege") or []:
+            if not _verwertbar(f):
+                continue
+            k = _gruppen_schluessel(f, beleg)
+            gruppen.setdefault(k, []).append((beleg, f))
+            if f.get("nummer"):
+                roh_nummern.setdefault(k, Counter())[str(f["nummer"])] += 1
+
+    _ocr_varianten_zusammenlegen(gruppen, roh_nummern)
+    _ohne_nummer_anhaengen(gruppen)
+
+    # Dokumente, die der Nutzer einem Vertrag zugeordnet hat: alle Abschnitte dorthin
+    ziel_von: dict[str, str] = {}
+    for k in gruppen:
+        ziel_von[vertrag_id(k)] = k
+    for dk, vid in zuordnung.items():
+        if vid in ("ignorieren", None) or vid not in ziel_von:
+            continue
+        ziel = ziel_von[vid]
+        for k in list(gruppen):
+            if k == ziel:
+                continue
+            bleiben = [(b, f) for b, f in gruppen[k] if dok_schluessel(b) != dk]
+            weg = [(b, f) for b, f in gruppen[k] if dok_schluessel(b) == dk]
+            if weg:
+                gruppen[ziel].extend(weg)
+                if bleiben:
+                    gruppen[k] = bleiben
+                else:
+                    del gruppen[k]
+
+    vertraege = [_vertrag_bauen(k, eintraege, roh_nummern.get(k), heute) for k, eintraege in gruppen.items()]
+    for m in eingaben.get("manuell") or []:
+        vertraege.append(_manuell(m, heute))
+    _uebersicht_abgleichen(vertraege, belege, heute)
+    _nachfolger_verknuepfen(vertraege)
+
+    aenderung = eingaben.get("vertraege") or {}
+    for v in vertraege:
+        if v["id"] in aenderung:
+            _eingabe_anwenden(v, aenderung[v["id"]], heute)
+        _abgeleitet(v, heute)
+        for d in v["dokumente"]:
+            if d["schluessel"] in dokumente:
+                dokumente[d["schluessel"]]["vertraege"].append(v["id"])
+
+    _namen_eindeutig(vertraege)
+    vertraege.sort(key=_sortierung)
+    return {"vertraege": vertraege, "dokumente": sorted(dokumente.values(), key=lambda d: str(d.get("datum") or ""),
+                                                          reverse=True)}
+
+
+def _namen_eindeutig(vertraege: list[dict[str, Any]]) -> None:
+    """Gleiche Namen unterscheidbar machen: Person, sonst Beginn, sonst Ende der Nummer."""
+    gruppen: dict[str, list[dict[str, Any]]] = {}
+    for v in vertraege:
+        if v.get("name_automatisch"):
+            gruppen.setdefault(v["name"], []).append(v)
+    for liste in gruppen.values():
+        if len(liste) < 2:
+            continue
+        for v in liste:
+            personen = [str(p).split(".")[-1].split("_")[0].capitalize() for p in v.get("personen") or []]
+            if len(personen) == 1 and len({tuple(x.get("personen") or []) for x in liste}) == len(liste):
+                v["name"] += f" · {personen[0]}"
+            elif v.get("beginn") and len({x.get("beginn") for x in liste}) == len(liste):
+                jahre = {str(x.get("beginn"))[:4] for x in liste}
+                b = str(v["beginn"])
+                v["name"] += f" · seit {b[:4]}" if len(jahre) == len(liste) else f" · seit {b[5:7]}/{b[:4]}"
+            elif v.get("nummer"):
+                v["name"] += f" · …{re.sub(r'[^0-9A-Za-z]', '', v['nummer'])[-3:]}"
+
+
+def _sortierung(v: dict[str, Any]) -> tuple:
+    rang = {"aktiv": 0, "beitragsfrei": 1, "gekuendigt": 2, "unklar": 3, "unbestaetigt": 4, "beendet": 5}
+    kat = list(wissen.KATEGORIEN).index(v.get("kategorie", "sonstige")) if v.get("kategorie") in wissen.KATEGORIEN \
+        else 99
+    return (rang.get(v.get("status"), 9), kat, -(v.get("jahresbeitrag") or 0))
+
+
+# ---------------------------------------------------------------- Gruppen bereinigen
+
+def _ocr_varianten_zusammenlegen(gruppen: dict[str, list], roh: dict[str, Counter]) -> None:
+    """56007654321 / 68007654321: gleiche Länge, höchstens zwei Zeichen anders → derselbe Vertrag."""
+    nr_keys = sorted((k for k in gruppen if k.startswith("nr:")), key=lambda k: -len(gruppen[k]))
+    # In einer Übersicht des Versicherers stehen Nummern sauber (Text, kein Scan) – dort Gelistetes nie zusammenlegen
+    in_uebersicht = {k for k in nr_keys if any(f.get("quelle_art") == "uebersicht" for _b, f in gruppen[k])}
+    for i, gross in enumerate(nr_keys):
+        if gross not in gruppen:
+            continue
+        for klein in nr_keys[i + 1:]:
+            if klein not in gruppen or not _aehnlich(gross[3:], klein[3:]):
+                continue
+            if gross in in_uebersicht and klein in in_uebersicht:
+                continue
+            ra = roh.get(gross, Counter()).most_common(1)
+            rb = roh.get(klein, Counter()).most_common(1)
+            if ra and rb and geschwister(ra[0][0], rb[0][0]):
+                continue
+            vers_a = {f.get("versicherer") or b.get("versicherer") for b, f in gruppen[gross]}
+            vers_b = {f.get("versicherer") or b.get("versicherer") for b, f in gruppen[klein]}
+            if vers_a and vers_b and not vers_a & vers_b:
+                continue
+            gruppen[gross].extend(gruppen.pop(klein))
+            roh.setdefault(gross, Counter()).update(roh.pop(klein, Counter()))
+
+
+def _ohne_nummer_anhaengen(gruppen: dict[str, list]) -> None:
+    """Abschnitt ohne Nummer → zum einzigen passenden Vertrag mit Nummer (gleicher Versicherer, Sparte, Objekt/Person)."""
+    for k in [k for k in gruppen if not k.startswith("nr:")]:
+        art, vers, haupt, rest = (k.split(":", 3) + ["", "", ""])[:4]
+        kandidaten = []
+        for nk, eintraege in gruppen.items():
+            if not nk.startswith("nr:"):
+                continue
+            versicherer = {re.sub(r"[^a-z0-9]", "", str(f.get("versicherer") or b.get("versicherer") or "").lower())
+                           for b, f in eintraege}
+            sparten = {s for b, f in eintraege for s in _sparten(f, b)} | {
+                {"kfz_haftpflicht": "kfz", "kfz_kasko": "kfz"}.get(t, t) for b, f in eintraege for t in f.get("teile") or {}}
+            if vers not in versicherer or haupt not in sparten:
+                continue
+            if art == "obj" and rest not in {f.get("objekt") for b, f in eintraege}:
+                continue
+            personen = {p for _b, f in eintraege for p in f.get("personen") or []}
+            if art == "ohne" and rest != "haushalt" and rest not in personen:
+                continue
+            kandidaten.append(nk)
+        if len(kandidaten) == 1:
+            gruppen[kandidaten[0]].extend(gruppen.pop(k))
+
+
+# ---------------------------------------------------------------- Vertrag bauen
+
+def _wirksam(beleg: dict[str, Any], f: dict[str, Any]) -> str:
+    return str(f.get("gueltig_ab") or beleg.get("datum") or "")[:10]
+
+
+def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | None, heute: str) -> dict[str, Any]:
+    eintraege = sorted(eintraege, key=lambda bf: (str(bf[0].get("datum") or ""), _wirksam(*bf)))
+    fakten = [f for _b, f in eintraege]
+    eigene = [(b, f) for b, f in eintraege if f.get("quelle_art") != "uebersicht"]
+
+    def letzter(feld: str, quelle: list | None = None) -> Any:
+        for _b, f in reversed(quelle if quelle is not None else eintraege):
+            if f.get(feld) not in (None, "", [], {}):
+                return f[feld]
+        return None
+
+    # Nummer: saubere Form aus der Übersicht, sonst die häufigste
+    nummer = ""
+    uebersicht_nr = [f.get("nummer") for f in fakten if f.get("quelle_art") == "uebersicht" and f.get("nummer")]
+    if uebersicht_nr:
+        nummer = uebersicht_nr[-1]
+    elif roh:
+        nummer = roh.most_common(1)[0][0]
+    # Versicherer: aus den eigenen Dokumenten (Roland statt AXA), Übersicht nur als Vermittler
+    zaehler = Counter(f.get("versicherer") or b.get("versicherer") for b, f in eigene if
+                      (f.get("versicherer") or b.get("versicherer")))
+    ueb_vers = Counter(f.get("versicherer") for f in fakten if f.get("quelle_art") == "uebersicht" and f.get("versicherer"))
+    versicherer = zaehler.most_common(1)[0][0] if zaehler else (ueb_vers.most_common(1)[0][0] if ueb_vers else None)
+    vermittler = None
+    if ueb_vers and versicherer and ueb_vers.most_common(1)[0][0] != versicherer:
+        vermittler = ueb_vers.most_common(1)[0][0]
+    if versicherer == "AXA" and ueb_vers.get("BHW Bausparkasse"):
+        versicherer = "BHW Bausparkasse"
+
+    # Sparten: jüngste Teile, sonst häufigste Sparten
+    teile = letzter("teile") or {}
+    sp_zaehler: Counter = Counter()
+    for b, f in eintraege:
+        for i, s in enumerate(_sparten(f, b)):
+            sp_zaehler[s] += 3 if i == 0 else 1
+    ueb_sparten = letzter("sparten", [(b, f) for b, f in eintraege if f.get("quelle_art") == "uebersicht"])
+    sparten = list(ueb_sparten or []) or [s for s, _ in sp_zaehler.most_common()]
+    if teile:
+        sparten = list(dict.fromkeys([{"kfz_haftpflicht": "kfz", "kfz_kasko": "kfz"}.get(t, t) for t in teile] + sparten))
+    if "kfz" in sparten:
+        sparten = ["kfz"] + [s for s in sparten if s not in ("kfz", "auslandsreise", "unfall", "haftpflicht")]
+    sparten = sparten or ["sonstige"]
+
+    produkt = None
+    for _b, f in reversed(eintraege):
+        if f.get("produkt") and f.get("quelle_art") != "uebersicht":
+            produkt = f["produkt"]
+            break
+    if not produkt:
+        p = letzter("produkt")
+        produkt = str(p).split(" / ")[0].strip() if p else None
+
+    personen: list[str] = []
+    for f in fakten:
+        for p in f.get("personen") or []:
+            if p not in personen:
+                personen.append(p)
+
+    v: dict[str, Any] = {
+        "id": vertrag_id(k), "schluessel": k, "nummer": nummer, "nummern": sorted(roh) if roh else [],
+        "versicherer": versicherer, "vermittler": vermittler, "produkt": produkt, "sparten": sparten,
+        "personen": personen, "objekt": letzter("objekt"), "quelle": "dokumente",
+        "bausteine": letzter("bausteine") or [], "umfang": letzter("umfang") or [], "sb": letzter("sb"),
+        "summe": letzter("summe"),
+        "wohnflaeche": letzter("wohnflaeche"), "fonds": letzter("fonds") or [], "arbeitgeber": bool(letzter("arbeitgeber")),
+    }
+
+    # Beitrag: jüngster wirksamer Stand bis heute, dazu ein angekündigter künftiger
+    preise = []
+    for b, f in eintraege:
+        jb = _jahresbeitrag_aus(f)
+        if jb is None or (f.get("status") == "beendet" and not jb):
+            continue
+        preise.append({"datum": _wirksam(b, f), "jahresbeitrag": jb, "beitrag": f.get("beitrag"),
+                       "zahlweise": f.get("zahlweise"), "dokument": dok_schluessel(b), "art": b.get("art"),
+                       "teile": f.get("teile"), "status": f.get("status")})
+    preise.sort(key=lambda p: (p["datum"], 0 if p["art"] == "uebersicht" else 1))
+    jetzt = [p for p in preise if p["datum"] <= heute]
+    kuenftig = [p for p in preise if p["datum"] > heute]
+    aktuell = jetzt[-1] if jetzt else (preise[0] if preise else None)
+    if aktuell:
+        v["beitrag"] = aktuell["beitrag"]
+        v["zahlweise"] = aktuell["zahlweise"]
+        v["jahresbeitrag"] = aktuell["jahresbeitrag"]
+        v["beitrag_stand"] = aktuell["datum"]
+        if aktuell.get("teile"):
+            v["teile"] = aktuell["teile"]
+    else:
+        v["beitrag"] = v["zahlweise"] = v["jahresbeitrag"] = None
+    if not v.get("teile") and teile:
+        summe_teile = sum((t.get("jahresbeitrag") or 0) for t in teile.values())
+        if v.get("jahresbeitrag") and abs(summe_teile - v["jahresbeitrag"]) > max(2.0, 0.02 * v["jahresbeitrag"]):
+            # Aufteilung aus einem älteren Dokument passt nicht mehr zum aktuellen Beitrag
+            v["teile_alt"] = {"stand": next((_wirksam(b, f) for b, f in reversed(eintraege) if f.get("teile")), None),
+                              "teile": teile}
+        else:
+            v["teile"] = teile
+    if kuenftig:
+        k1 = kuenftig[-1]
+        if aktuell is None or abs(k1["jahresbeitrag"] - (aktuell["jahresbeitrag"] or 0)) > 0.5:
+            v["kuenftig"] = {"datum": k1["datum"], "jahresbeitrag": k1["jahresbeitrag"], "beitrag": k1["beitrag"],
+                             "zahlweise": k1["zahlweise"], "dokument": k1["dokument"]}
+    v["verlauf"] = _verlauf(preise)
+    v["aenderungen"] = _aenderungen(v["verlauf"])
+    for a in v["aenderungen"]:
+        a["kuenftig"] = a["bis"] > heute
+
+    # Laufzeit
+    beginne = sorted({f["beginn"] for f in fakten if f.get("beginn")})
+    v["beginn"] = beginne[0] if beginne else None
+    ablauf_ueb = letzter("ablauf", [(b, f) for b, f in eintraege if f.get("quelle_art") == "uebersicht"])
+    ablauf = ablauf_ueb or letzter("ablauf")
+    hf = letzter("hauptfaelligkeit")
+    if ablauf and not ablauf_ueb:
+        bezug = letzter("beginn") or v["beginn"]
+        dauer = _tage(bezug, ablauf)
+        if dauer is not None and dauer <= 400:  # Versicherungsjahr, kein Vertragsende
+            hf = hf or ablauf[5:10]
+            ablauf = None
+    v["ablauf"] = ablauf
+    v["hauptfaelligkeit"] = hf
+    v["ende"] = letzter("ende")
+
+    # Werte (Rückkaufswert, Guthaben …) mit Verlauf
+    # je Wert der mit dem jüngsten Stand (nicht das Dokumentdatum – das ist in Paperless manchmal falsch)
+    werte: dict[str, Any] = {}
+    werte_verlauf: dict[str, list] = {}
+    staende: dict[str, str] = {}
+    for b, f in eintraege:
+        w = f.get("werte") or {}
+        stand = str(w.get("stand") or b.get("datum") or "")
+        for name, wert in w.items():
+            if name in ("stand", "ablauf_datum", "rentenbeginn"):
+                if name != "stand" and wert:
+                    werte[name] = wert
+                continue
+            if not isinstance(wert, (int, float)):
+                continue
+            if stand >= staende.get(name, ""):
+                werte[name] = wert
+                staende[name] = stand
+            werte_verlauf.setdefault(name, [])
+            if not any(p[0] == stand for p in werte_verlauf[name]):
+                werte_verlauf[name].append([stand, wert])
+    if staende:
+        werte["stand"] = max(staende.values())
+    v["werte"] = werte
+    v["werte_verlauf"] = {n: sorted(p) for n, p in werte_verlauf.items() if len(p) > 1}
+
+    # Sonderkündigungsrecht (jüngster Hinweis)
+    for b, f in reversed(eintraege):
+        if f.get("sonderkuendigung"):
+            sk = dict(f["sonderkuendigung"])
+            zugang = str(b.get("datum") or heute)[:10]
+            sk["zugang_ca"] = zugang
+            sk["frist_bis"] = plus_monate(zugang, int(sk.get("monate") or 1))
+            sk["dokument"] = dok_schluessel(b)
+            v["sonderkuendigung"] = sk
+            break
+
+    # Status
+    status_fakten = [f.get("status") for f in fakten if f.get("status")]
+    letzte_ueb = [f for f in fakten if f.get("quelle_art") == "uebersicht"]
+    if letzte_ueb and letzte_ueb[-1].get("status") == "beendet":
+        status = "beendet"
+    elif v["ende"] and v["ende"] < heute:
+        status = "beendet"
+    elif v["ende"]:
+        status = "gekuendigt"
+    elif any(b.get("art") == "kuendigung" for b, _f in eintraege) and not [
+            1 for b, f in eintraege if b.get("art") != "kuendigung" and str(b.get("datum") or "") >
+            max(str(b2.get("datum") or "") for b2, _ in eintraege if b2.get("art") == "kuendigung")]:
+        status = "unklar"
+    elif status_fakten and status_fakten[-1] == "beitragsfrei" or (aktuell and aktuell["jahresbeitrag"] == 0 and
+                                                                  aktuell["status"] == "beitragsfrei"):
+        status = "beitragsfrei"
+    elif all(b.get("art") == "angebot" and re.search(r"angebot", str(b.get("titel") or ""), re.IGNORECASE)
+             for b, _f in eintraege):
+        status = "unbestaetigt"
+    else:
+        status = "aktiv"
+    v["status"] = status
+
+    v["dokumente"] = []
+    gesehen = set()
+    for b, _f in eintraege:
+        dk = dok_schluessel(b)
+        if dk in gesehen:
+            continue
+        gesehen.add(dk)
+        v["dokumente"].append({"schluessel": dk, "titel": b.get("titel"), "datum": b.get("datum"), "art": b.get("art"),
+                               "quelle": b.get("quelle"), "url": b.get("url")})
+    v["zuletzt_gesehen"] = max((str(b.get("datum") or "") for b, _f in eintraege), default=None)
+    return v
+
+
+def _jahresbeitrag_aus(f: dict[str, Any]) -> float | None:
+    teile = f.get("teile") or {}
+    if teile and all(t.get("jahresbeitrag") is not None for t in teile.values()):
+        summe = round(sum(t["jahresbeitrag"] for t in teile.values()), 2)
+        if f.get("jahresbeitrag") is not None and abs(f["jahresbeitrag"] - summe) > 1:
+            return f["jahresbeitrag"]
+        return summe
+    if f.get("jahresbeitrag") is not None:
+        return float(f["jahresbeitrag"])
+    if f.get("beitrag") is not None:
+        return jahresbeitrag(f["beitrag"], f.get("zahlweise"))
+    return None
+
+
+def _verlauf(preise: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Preispunkte ohne Wiederholungen: ein Punkt je Datum, gleiche Folgewerte nur als Bestätigung."""
+    aus: list[dict[str, Any]] = []
+    for p in preise:
+        punkt = {k: p[k] for k in ("datum", "jahresbeitrag", "beitrag", "zahlweise", "dokument", "art")}
+        if aus and aus[-1]["datum"] == p["datum"]:
+            if p["art"] != "uebersicht":
+                aus[-1] = punkt
+            continue
+        if aus and abs(aus[-1]["jahresbeitrag"] - p["jahresbeitrag"]) < 0.01 and aus[-1]["zahlweise"] == p["zahlweise"]:
+            aus[-1]["bestaetigt_bis"] = p["datum"]
+            continue
+        aus.append(punkt)
+    return aus
+
+
+def _aenderungen(verlauf: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    aus = []
+    for a, b in zip(verlauf, verlauf[1:], strict=False):
+        if not a["jahresbeitrag"] or b["jahresbeitrag"] is None:
+            continue
+        diff = round(b["jahresbeitrag"] - a["jahresbeitrag"], 2)
+        if abs(diff) < 0.5 and a["zahlweise"] == b["zahlweise"]:
+            continue
+        jahre = max((_tage(a["datum"], b["datum"]) or 365) / 365.25, 0.25)
+        prozent = diff / a["jahresbeitrag"] * 100
+        aus.append({"von": a["datum"], "bis": b["datum"], "alt": a["jahresbeitrag"], "neu": b["jahresbeitrag"],
+                    "differenz": diff, "prozent": round(prozent, 1),
+                    "prozent_pa": round(((b["jahresbeitrag"] / a["jahresbeitrag"]) ** (1 / jahre) - 1) * 100, 1)
+                    if b["jahresbeitrag"] > 0 else None,
+                    "zahlweise_alt": a["zahlweise"], "zahlweise_neu": b["zahlweise"], "dokument": b["dokument"]})
+    return aus
+
+
+# ---------------------------------------------------------------- Abgleich, Verknüpfung, Eingaben
+
+def _uebersicht_abgleichen(vertraege: list[dict[str, Any]], belege: list[dict[str, Any]], heute: str) -> None:
+    """Hat ein Versicherer eine aktuelle Übersicht, fehlt dort aber ein Vertrag mit älteren Dokumenten → „unklar“."""
+    juengste: dict[str, tuple[str, set[str]]] = {}
+    for b in belege:
+        if b.get("art") != "uebersicht":
+            continue
+        vers = b.get("versicherer") or ""
+        nummern = {nummer_norm(f.get("nummer")) for f in b.get("vertraege") or [] if f.get("nummer")}
+        if vers not in juengste or str(b.get("datum") or "") > juengste[vers][0]:
+            juengste[vers] = (str(b.get("datum") or ""), nummern)
+    for v in vertraege:
+        if v.get("quelle") != "dokumente" or v["status"] in ("beendet", "gekuendigt"):
+            continue
+        for vers in {v.get("versicherer"), v.get("vermittler")}:
+            if vers not in juengste:
+                continue
+            datum, nummern = juengste[vers]
+            nr = nummer_norm(v.get("nummer"))
+            if nr and nr not in nummern and (v.get("zuletzt_gesehen") or "") < datum:
+                v["status"] = "unklar"
+                v["hinweis_status"] = (f"Nicht in der Übersicht von {vers} vom {datum} – vermutlich beendet oder "
+                                       "umgestellt.")
+
+
+def _nachfolger_verknuepfen(vertraege: list[dict[str, Any]]) -> None:
+    """Beendeter Vertrag → aktiver Vertrag desselben Versicherers mit (fast) denselben Sparten bzw. demselben Objekt."""
+    def anfang(v: dict[str, Any]) -> str:
+        # ohne bekannten Beginn: als ältester Vertrag der Kette (Übersichten nennen den Beginn sonst fast immer)
+        return str(v.get("beginn") or ("0000" if v["status"] in ("beendet", "unklar") else
+                                      min((d.get("datum") or "9999" for d in v["dokumente"]), default="9999")))
+
+    alte = sorted([v for v in vertraege if v["status"] in ("beendet", "unklar")], key=anfang)
+    for alt in alte:
+        kandidaten = []
+        for neu in vertraege:
+            if neu is alt or neu.get("vorgaenger") or neu.get("nachfolger") == alt["id"]:
+                continue
+            if {alt.get("versicherer"), alt.get("vermittler")} & {neu.get("versicherer"), neu.get("vermittler")} - {None} \
+                    == set():
+                continue
+            gemeinsam = set(alt["sparten"]) & set(neu["sparten"])
+            if "kfz" in gemeinsam:
+                if not alt.get("objekt") or alt.get("objekt") != neu.get("objekt"):
+                    continue
+            elif len(gemeinsam) < min(2, len(set(alt["sparten"]))):
+                continue
+            if anfang(neu) < anfang(alt) or (anfang(neu) == anfang(alt) and neu["status"] in ("beendet", "unklar")):
+                continue
+            kandidaten.append(neu)
+        if kandidaten:
+            neu = min(kandidaten, key=anfang)
+            # Kette: ein schon verknüpfter älterer Vorgänger wird Vorgänger des Vorgängers
+            alt["nachfolger"] = neu["id"]
+            neu["vorgaenger"] = alt["id"]
+
+
+def _eingabe_anwenden(v: dict[str, Any], e: dict[str, Any], heute: str) -> None:
+    v["eingabe"] = {k: e[k] for k in EINGABE_FELDER if k in e}
+    for k in EINGABE_FELDER:
+        if k not in e or e[k] in (None, ""):
+            continue
+        if k == "werte":
+            v["werte"] = {**(v.get("werte") or {}), **e["werte"]}
+        else:
+            v[k] = e[k]
+    if "beitrag" in e or "zahlweise" in e:
+        v["jahresbeitrag"] = jahresbeitrag(v.get("beitrag"), v.get("zahlweise")) if v.get("beitrag") is not None else None
+        v["beitrag_stand"] = e.get("stand") or heute
+        if "teile" not in e:
+            v.pop("teile", None)
+    if e.get("teile"):
+        teile = {}
+        for name, t in e["teile"].items():
+            b, zw = t.get("beitrag"), t.get("zahlweise") or v.get("zahlweise")
+            teile[name] = {"beitrag": b, "zahlweise": zw, "jahresbeitrag": jahresbeitrag(b, zw) if b is not None else None,
+                           "name": t.get("name")}
+        v["teile"] = teile
+        v["sparten"] = list(dict.fromkeys(list(teile) + [s for s in v.get("sparten") or [] if s not in
+                                                         ("kranken_zusatz",) or not teile]))
+
+
+def _manuell(m: dict[str, Any], heute: str) -> dict[str, Any]:
+    """Von Hand angelegter Vertrag bzw. Konto (Tagesgeld, Depot, Vertrag ohne Dokument)."""
+    k = "manuell:" + str(m.get("id") or m.get("name") or m.get("produkt"))
+    sp = list(m.get("sparten") or ["sonstige"])
+    beitrag = m.get("beitrag")
+    v = {"id": m.get("id") or vertrag_id(k), "schluessel": k, "nummer": m.get("nummer") or "", "nummern": [],
+         "versicherer": m.get("versicherer") or m.get("bank"), "vermittler": None,
+         "produkt": m.get("produkt") or m.get("name"), "sparten": sp, "personen": list(m.get("personen") or []),
+         "objekt": m.get("objekt"), "quelle": "manuell", "bausteine": [], "umfang": list(m.get("umfang") or []),
+         "sb": m.get("sb"), "summe": m.get("summe"),
+         "wohnflaeche": m.get("wohnflaeche"), "fonds": [], "arbeitgeber": bool(m.get("arbeitgeber")),
+         "beitrag": beitrag, "zahlweise": m.get("zahlweise"),
+         "jahresbeitrag": jahresbeitrag(beitrag, m.get("zahlweise")) if beitrag is not None else None,
+         "beitrag_stand": m.get("stand") or heute, "verlauf": [], "aenderungen": [], "beginn": m.get("beginn"),
+         "ablauf": m.get("ablauf"), "hauptfaelligkeit": m.get("hauptfaelligkeit"), "ende": m.get("ende"),
+         "werte": dict(m.get("werte") or {}), "werte_verlauf": {}, "status": m.get("status") or "aktiv",
+         "dokumente": [], "zuletzt_gesehen": m.get("stand"), "notiz": m.get("notiz"), "bank": m.get("bank"),
+         "zins": m.get("zins"), "guthaben": m.get("guthaben")}
+    if v["jahresbeitrag"] is not None:
+        v["verlauf"] = [{"datum": v["beitrag_stand"], "jahresbeitrag": v["jahresbeitrag"], "beitrag": beitrag,
+                         "zahlweise": v["zahlweise"], "dokument": None, "art": "manuell"}]
+    if m.get("guthaben") is not None:
+        v["werte"].setdefault("guthaben", m["guthaben"])
+    return v
+
+
+def _abgeleitet(v: dict[str, Any], heute: str) -> None:
+    """Kategorie, Art, Name, Kündigungsfrist, nächste Hauptfälligkeit."""
+    haupt = v["sparten"][0] if v.get("sparten") else "sonstige"
+    v["hauptsparte"] = haupt
+    v["kategorie"] = wissen.kategorie(haupt)
+    v["art"] = wissen.art_von(haupt)
+    if v.get("ende") and v["ende"] < heute and v.get("status") not in ("beendet",):
+        v["status"] = "beendet"
+    namen = [wissen.sparte_name(s) for s in v["sparten"][:3]]
+    v.setdefault("name", None)
+    if not v.get("name"):
+        teil = " + ".join(namen) if len(v["sparten"]) <= 3 else f"{namen[0]} + {len(v['sparten']) - 1} weitere"
+        produkt = str(v.get("produkt") or "")
+        allgemein = produkt.lower().startswith(("kfz-versicherung", "krankenversicherung", "unfall-versicherung",
+                                                "rechtsschutz-versicherung", "bausparen", "einzelkapital"))
+        if not produkt or produkt in namen or allgemein:
+            v["name"] = teil
+        elif "(" in produkt or "(" in teil or len(produkt) > 22:
+            v["name"] = produkt  # spricht für sich („SV Direktversicherung IndexGarant“, „CLIP (fondsgebundene …)“)
+        else:
+            v["name"] = f"{produkt} ({teil})"
+        if v.get("objekt"):
+            v["name"] += f" · {v['objekt']}"
+        v["name_automatisch"] = True
+    v["kuendigung_monate"] = v.get("kuendigung_monate") or wissen.SPARTEN.get(haupt, {}).get("kuendigung_monate") or 3
+    v["naechste_faelligkeit"] = naechste_faelligkeit(v, heute)
+    if v["naechste_faelligkeit"] and v.get("art") == "versicherung" and v.get("status") in ("aktiv",):
+        v["kuendigen_bis"] = plus_monate(v["naechste_faelligkeit"], -int(v["kuendigung_monate"]))
+        # Datum liegt schon hinter uns → nächstes Versicherungsjahr
+        if v["kuendigen_bis"] < heute:
+            nf = plus_monate(v["naechste_faelligkeit"], 12)
+            v["naechste_faelligkeit"] = nf
+            v["kuendigen_bis"] = plus_monate(nf, -int(v["kuendigung_monate"]))
+    else:
+        v["kuendigen_bis"] = None
+    # Jahresbeitrag der laufenden Verträge (beitragsfrei/beendet zählt nicht)
+    if v.get("status") in ("beendet", "beitragsfrei", "unbestaetigt"):
+        v["jahresbeitrag_laufend"] = 0.0
+    else:
+        v["jahresbeitrag_laufend"] = v.get("jahresbeitrag") or 0.0
+
+
+def naechste_faelligkeit(v: dict[str, Any], heute: str) -> str | None:
+    """Nächste Hauptfälligkeit (Ende des Versicherungsjahres) – aus Angabe, sonst aus dem Vertragsbeginn."""
+    hf = v.get("hauptfaelligkeit")
+    abgeleitet = False
+    if not hf and v.get("beginn"):
+        hf = str(v["beginn"])[5:10]
+        abgeleitet = True
+    if not hf or not re.fullmatch(r"\d{2}-\d{2}", str(hf)):
+        return None
+    v["hauptfaelligkeit_abgeleitet"] = abgeleitet
+    jahr = int(heute[:4])
+    for j in (jahr, jahr + 1):
+        try:
+            d = datetime.date(j, int(hf[:2]), int(hf[3:5])).isoformat()
+        except ValueError:
+            continue
+        if d > heute:
+            return d
+    return None

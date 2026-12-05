@@ -1,0 +1,186 @@
+"""peBs Versicherungen & Verträge – Übersicht über Versicherungen, Vorsorge- und Sparverträge mit Prüfung.
+
+Liest Dokumente aus Paperless-ngx und Synology Drive (WebDAV), Kaufbestätigungen von Coinbase per Mail (IMAP) und
+den Krypto-Bestand aus der Coinbase-Integration. Daraus entstehen je Vertrag Beitrag, Preisverlauf, Personen,
+Werte und Fristen; die Prüfung meldet Befunde (doppelt, teuer, verzichtbar, Preissprünge, Lücken, Steuern) mit
+Quelle und Ersparnis. Die Karte ``custom:pebs-versicherungen-karte`` wird automatisch auf allen Dashboards geladen.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import (
+    ANTWORTEN,
+    DIENST_AKTUALISIEREN,
+    DIENST_ANTWORT,
+    DIENST_DATEN,
+    DIENST_DOKUMENT,
+    DIENST_ERTRAG,
+    DIENST_FREISTELLUNG,
+    DIENST_KAUF,
+    DIENST_PROBELAUF,
+    DIENST_VERTRAG,
+    DIENST_VERTRAG_ANLEGEN,
+    DIENST_VERTRAG_LOESCHEN,
+    DOMAIN,
+    KARTE_URL,
+    STATIC_URL,
+)
+from .koordinator import Uebersicht
+from .vertraege import EINGABE_FELDER
+
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.CALENDAR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type VersicherungenConfigEntry = ConfigEntry[Uebersicht]
+
+_FELDER = {vol.Optional(f): vol.Any(None, str, int, float, bool, list, dict) for f in EINGABE_FELDER}
+SCHEMA_VERTRAG = vol.Schema({vol.Required("vertrag_id"): cv.string, **_FELDER})
+SCHEMA_ANLEGEN = vol.Schema({vol.Required("name"): cv.string, vol.Optional("nummer"): cv.string,
+                             vol.Optional("stand"): cv.string,
+                             **{k: v for k, v in _FELDER.items() if str(k) != "name"}})
+SCHEMA_ID = vol.Schema({vol.Required("vertrag_id"): cv.string})
+SCHEMA_DOKUMENT = vol.Schema({vol.Required("dokument"): cv.string, vol.Optional("vertrag_id", default=""): cv.string})
+SCHEMA_ANTWORT = vol.Schema({vol.Required("befund_id"): cv.string, vol.Required("antwort"): vol.In(ANTWORTEN),
+                             vol.Optional("notiz"): cv.string})
+SCHEMA_FREISTELLUNG = vol.Schema({
+    vol.Required("bank"): cv.string,
+    vol.Optional("betrag", default=0): vol.All(vol.Coerce(float), vol.Range(min=0, max=2000)),
+    vol.Optional("seit"): cv.string, vol.Optional("fuer"): cv.string,
+    vol.Optional("loeschen", default=False): cv.boolean,
+})
+SCHEMA_ERTRAG = vol.Schema({
+    vol.Required("bank"): cv.string, vol.Required("jahr"): vol.All(vol.Coerce(int), vol.Range(min=2000, max=2100)),
+    vol.Optional("betrag"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=-1_000_000, max=1_000_000))),
+})
+SCHEMA_KAUF = vol.Schema({
+    vol.Optional("datum"): cv.string, vol.Optional("menge"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+    vol.Optional("gesamt_eur"): vol.Coerce(float), vol.Optional("gebuehr_eur"): vol.Coerce(float),
+    vol.Optional("wert_eur"): vol.Coerce(float), vol.Optional("waehrung", default="BTC"): cv.string,
+    vol.Optional("art", default="kauf"): vol.In(("kauf", "verkauf", "reward", "staking")),
+    vol.Optional("referenz"): cv.string, vol.Optional("loeschen"): cv.string,
+})
+SCHEMA_PROBE = vol.Schema({vol.Required("text"): cv.string, vol.Optional("titel", default=""): cv.string})
+
+
+def _uebersicht(hass: HomeAssistant) -> Uebersicht:
+    for eintrag in hass.config_entries.async_entries(DOMAIN):
+        if eintrag.state is ConfigEntryState.LOADED:
+            return eintrag.runtime_data
+    raise ServiceValidationError("peBs Versicherungen & Verträge ist nicht eingerichtet oder noch nicht geladen.")
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Dienste einmalig anmelden (sie greifen auf den geladenen Eintrag zu)."""
+
+    async def _aktualisieren(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_aktualisieren("Dienst", holen=True)
+
+    async def _daten(call: ServiceCall) -> ServiceResponse:
+        u = _uebersicht(hass)
+        return {**u.ergebnis, "status": u.status}
+
+    async def _vertrag(call: ServiceCall) -> ServiceResponse:
+        felder = {k: v for k, v in call.data.items() if k != "vertrag_id"}
+        return await _uebersicht(hass).async_vertrag_speichern(call.data["vertrag_id"], felder)
+
+    async def _anlegen(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_vertrag_anlegen(dict(call.data))
+
+    async def _loeschen(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_vertrag_loeschen(call.data["vertrag_id"])
+
+    async def _dokument(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_dokument_zuordnen(call.data["dokument"], call.data.get("vertrag_id") or None)
+
+    async def _antwort(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_beantworten(call.data["befund_id"], call.data["antwort"],
+                                                        call.data.get("notiz"))
+
+    async def _freistellung(call: ServiceCall) -> ServiceResponse:
+        d = call.data
+        return await _uebersicht(hass).async_freistellung(d["bank"], d.get("betrag"), d.get("seit"), d.get("fuer"),
+                                                          bool(d.get("loeschen")))
+
+    async def _ertrag(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_ertrag(call.data["bank"], call.data["jahr"], call.data.get("betrag"))
+
+    async def _kauf(call: ServiceCall) -> ServiceResponse:
+        d = dict(call.data)
+        loeschen = d.pop("loeschen", None)
+        if not loeschen and (not d.get("datum") or not d.get("menge")):
+            raise ServiceValidationError("Bitte Datum und Menge angeben.")
+        if d.get("datum"):
+            d["zeit"] = d.pop("datum")
+        return await _uebersicht(hass).async_kauf(d, loeschen)
+
+    async def _probelauf(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_probelauf(call.data["text"], call.data.get("titel") or "")
+
+    def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
+        hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
+
+    optional = SupportsResponse.OPTIONAL
+    anmelden(DIENST_AKTUALISIEREN, _aktualisieren, None, optional)
+    anmelden(DIENST_DATEN, _daten, None, SupportsResponse.ONLY)
+    anmelden(DIENST_VERTRAG, _vertrag, SCHEMA_VERTRAG, optional)
+    anmelden(DIENST_VERTRAG_ANLEGEN, _anlegen, SCHEMA_ANLEGEN, optional)
+    anmelden(DIENST_VERTRAG_LOESCHEN, _loeschen, SCHEMA_ID, optional)
+    anmelden(DIENST_DOKUMENT, _dokument, SCHEMA_DOKUMENT, optional)
+    anmelden(DIENST_ANTWORT, _antwort, SCHEMA_ANTWORT, optional)
+    anmelden(DIENST_FREISTELLUNG, _freistellung, SCHEMA_FREISTELLUNG, optional)
+    anmelden(DIENST_ERTRAG, _ertrag, SCHEMA_ERTRAG, optional)
+    anmelden(DIENST_KAUF, _kauf, SCHEMA_KAUF, optional)
+    anmelden(DIENST_PROBELAUF, _probelauf, SCHEMA_PROBE, SupportsResponse.ONLY)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: VersicherungenConfigEntry) -> bool:
+    u = Uebersicht(hass, entry)
+    entry.runtime_data = u
+    await u.async_laden()
+    entry.async_on_unload(u.async_stop)
+    await _karte_anmelden(hass)
+    entry.async_on_unload(lambda: _karte_abmelden(hass))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await u.async_start()
+    entry.async_on_unload(entry.add_update_listener(_optionen_geaendert))
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: VersicherungenConfigEntry) -> bool:
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _optionen_geaendert(hass: HomeAssistant, entry: VersicherungenConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def _karte_anmelden(hass: HomeAssistant) -> None:
+    """Karte ausliefern und auf allen Dashboards laden (keine Dashboard-Ressource nötig)."""
+    merker = hass.data.setdefault(DOMAIN, {})
+    if not merker.get("statisch"):
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), True)]
+        )
+        merker["statisch"] = True
+    frontend.add_extra_js_url(hass, KARTE_URL)
+    merker["karte"] = True
+
+
+def _karte_abmelden(hass: HomeAssistant) -> None:
+    merker = hass.data.setdefault(DOMAIN, {})
+    if merker.pop("karte", False):
+        frontend.remove_extra_js_url(hass, KARTE_URL)

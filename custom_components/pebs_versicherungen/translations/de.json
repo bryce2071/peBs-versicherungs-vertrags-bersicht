@@ -1,0 +1,440 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Versicherungen & Verträge",
+        "description": "Haushalt: Wer gehört dazu, wie wird versteuert, wie wohnt ihr? Alles lässt sich später unter „Konfigurieren“ ändern.",
+        "data": {
+          "personen": "Personen im Haushalt",
+          "verdiener": "Davon mit Arbeitseinkommen",
+          "kinder": "Kinder im Haushalt",
+          "veranlagung": "Steuerliche Veranlagung",
+          "steuerberater": "Steuererklärung über Steuerberater/Lohnsteuerhilfe",
+          "wohnflaeche": "Wohnfläche",
+          "wohneigentum": "Wohneigentum (Haus/Wohnung gehört euch)"
+        },
+        "data_description": {
+          "personen": "Für die Zuordnung der Verträge (der Vorname wird in den Dokumenten gesucht).",
+          "verdiener": "Für die Prüfung von Berufsunfähigkeits- und Risikolebensversicherung.",
+          "kinder": "Für die Prüfung der Risikolebensversicherung.",
+          "veranlagung": "Zusammenveranlagung: Sparer-Pauschbetrag 2.000 € statt 1.000 €.",
+          "steuerberater": "Ändert die Abgabefrist der Steuererklärung.",
+          "wohnflaeche": "In m² – zum Abgleich mit der Wohnfläche in Hausrat- und Wohngebäudeverträgen (0 = nicht prüfen).",
+          "wohneigentum": "Dann gehört eine Wohngebäudeversicherung zu den Pflichtprüfungen."
+        }
+      },
+      "quellen": {
+        "title": "Quellen",
+        "description": "Woher kommen die Dokumente? Es werden nur die Zugänge der vorhandenen Integrationen genutzt.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Suche in Paperless",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Ordner in Synology Drive",
+          "imap_eintrag": "Postfach für Kaufbestätigungen (IMAP)",
+          "intervall_stunden": "Dokumente neu holen alle"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
+          "paperless_suche": "Volltextsuche; gefundene Dokumente werden gelesen und nur Versicherungs-/Vorsorgeunterlagen ausgewertet.",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = nicht verwenden.",
+          "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Kauf-/Verkaufsbestätigungen von Coinbase, nichts wird verändert.",
+          "intervall_stunden": "Stunden zwischen zwei Abrufen."
+        }
+      },
+      "krypto": {
+        "title": "Krypto",
+        "description": "Optional: Bestand und Kurs aus der Coinbase-Integration.",
+        "data": {
+          "krypto_bestand": "Bestand (Menge)",
+          "krypto_kurs": "Kurs",
+          "krypto_waehrungskurs": "Umrechnung in Euro",
+          "krypto_sparplan": "Sparplan pro Monat"
+        },
+        "data_description": {
+          "krypto_bestand": "Sensor mit der Menge, z. B. sensor.coinbase_btc_wallet aus der Coinbase-Integration.",
+          "krypto_kurs": "Sensor mit dem Kurs in der Kontowährung, z. B. sensor.btc_exchange_rate.",
+          "krypto_waehrungskurs": "Nur wenn die Kontowährung nicht Euro ist: Sensor „Kontowährung je Euro“, z. B. sensor.eur_exchange_rate.",
+          "krypto_sparplan": "0 = aus den Kaufbestätigungen erkennen."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "peBs Versicherungen & Verträge ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "peBs Versicherungen & Verträge",
+        "description": "Was möchtest du einstellen?",
+        "menu_options": {
+          "haushalt": "Haushalt und Steuern",
+          "quellen": "Quellen (Paperless, Synology Drive, Mails)",
+          "krypto": "Krypto"
+        }
+      },
+      "haushalt": {
+        "title": "Haushalt und Steuern",
+        "data": {
+          "personen": "Personen im Haushalt",
+          "verdiener": "Davon mit Arbeitseinkommen",
+          "kinder": "Kinder im Haushalt",
+          "veranlagung": "Steuerliche Veranlagung",
+          "steuerberater": "Steuererklärung über Steuerberater/Lohnsteuerhilfe",
+          "wohnflaeche": "Wohnfläche",
+          "wohneigentum": "Wohneigentum (Haus/Wohnung gehört euch)"
+        },
+        "data_description": {
+          "personen": "Für die Zuordnung der Verträge (der Vorname wird in den Dokumenten gesucht).",
+          "verdiener": "Für die Prüfung von Berufsunfähigkeits- und Risikolebensversicherung.",
+          "kinder": "Für die Prüfung der Risikolebensversicherung.",
+          "veranlagung": "Zusammenveranlagung: Sparer-Pauschbetrag 2.000 € statt 1.000 €.",
+          "steuerberater": "Ändert die Abgabefrist der Steuererklärung.",
+          "wohnflaeche": "In m² – zum Abgleich mit der Wohnfläche in Hausrat- und Wohngebäudeverträgen (0 = nicht prüfen).",
+          "wohneigentum": "Dann gehört eine Wohngebäudeversicherung zu den Pflichtprüfungen."
+        }
+      },
+      "quellen": {
+        "title": "Quellen",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Suche in Paperless",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Ordner in Synology Drive",
+          "imap_eintrag": "Postfach für Kaufbestätigungen (IMAP)",
+          "intervall_stunden": "Dokumente neu holen alle"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
+          "paperless_suche": "Volltextsuche; gefundene Dokumente werden gelesen und nur Versicherungs-/Vorsorgeunterlagen ausgewertet.",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = nicht verwenden.",
+          "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Kauf-/Verkaufsbestätigungen von Coinbase, nichts wird verändert.",
+          "intervall_stunden": "Stunden zwischen zwei Abrufen."
+        }
+      },
+      "krypto": {
+        "title": "Krypto",
+        "data": {
+          "krypto_bestand": "Bestand (Menge)",
+          "krypto_kurs": "Kurs",
+          "krypto_waehrungskurs": "Umrechnung in Euro",
+          "krypto_sparplan": "Sparplan pro Monat"
+        },
+        "data_description": {
+          "krypto_bestand": "Sensor mit der Menge, z. B. sensor.coinbase_btc_wallet aus der Coinbase-Integration.",
+          "krypto_kurs": "Sensor mit dem Kurs in der Kontowährung, z. B. sensor.btc_exchange_rate.",
+          "krypto_waehrungskurs": "Nur wenn die Kontowährung nicht Euro ist: Sensor „Kontowährung je Euro“, z. B. sensor.eur_exchange_rate.",
+          "krypto_sparplan": "0 = aus den Kaufbestätigungen erkennen."
+        }
+      }
+    }
+  },
+  "selector": {
+    "veranlagung": {
+      "options": {
+        "zusammen": "Zusammenveranlagung (Ehe/Lebenspartnerschaft)",
+        "einzeln": "Einzelveranlagung"
+      }
+    },
+    "status": {
+      "options": {
+        "aktiv": "aktiv",
+        "beitragsfrei": "beitragsfrei",
+        "gekuendigt": "gekündigt (läuft noch)",
+        "beendet": "beendet",
+        "unklar": "unklar"
+      }
+    },
+    "antwort": {
+      "options": {
+        "gewollt": "Ist so gewollt",
+        "geaendert": "Habe ich geändert",
+        "notiz": "Nur Notiz",
+        "zuruecksetzen": "Antwort zurücksetzen"
+      }
+    },
+    "krypto_art": {
+      "options": {
+        "kauf": "Kauf",
+        "verkauf": "Verkauf",
+        "reward": "Belohnung",
+        "staking": "Staking"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Jetzt aktualisieren",
+      "description": "Holt Dokumente und Mails neu und prüft alles (sonst automatisch alle paar Stunden)."
+    },
+    "daten": {
+      "name": "Daten abrufen",
+      "description": "Liefert das komplette Ergebnis (Verträge, Befunde, Steuern, Krypto, Diagramme) – für die Karte und Automationen."
+    },
+    "vertrag_speichern": {
+      "name": "Vertrag korrigieren",
+      "description": "Eigene Angaben zu einem Vertrag: Personen, Status, Beitrag, Zahlweise, Fälligkeit, Notiz … Eigene Angaben gehen vor den Dokumenten. Leeres Feld = Angabe entfernen.",
+      "fields": {
+        "vertrag_id": {
+          "name": "Vertrag",
+          "description": "ID des Vertrags (steht in der Karte)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Eigener Anzeigename."
+        },
+        "personen": {
+          "name": "Personen",
+          "description": "Versicherte bzw. betroffene Personen."
+        },
+        "status": {
+          "name": "Status",
+          "description": "aktiv, beitragsfrei, gekündigt, beendet oder unklar."
+        },
+        "beitrag": {
+          "name": "Beitrag",
+          "description": "Beitrag je Zahlung."
+        },
+        "zahlweise": {
+          "name": "Zahlweise",
+          "description": "monatlich, vierteljährlich, halbjährlich, jährlich oder einmalig."
+        },
+        "sparten": {
+          "name": "Sparten",
+          "description": "Liste, z. B. [\"zahnzusatz\", \"pflege\"]."
+        },
+        "teile": {
+          "name": "Aufteilung",
+          "description": "Beitrag je Baustein, z. B. {\"zahnzusatz\": {\"beitrag\": 55.39, \"zahlweise\": \"monatlich\"}}."
+        },
+        "hauptfaelligkeit": {
+          "name": "Hauptfälligkeit",
+          "description": "Monat-Tag, z. B. 01-01 – bestimmt die Kündigungsfrist."
+        },
+        "kuendigung_monate": {
+          "name": "Kündigungsfrist",
+          "description": "Monate vor der Hauptfälligkeit (meist 3, Kfz 1)."
+        },
+        "beginn": {
+          "name": "Beginn",
+          "description": "Vertragsbeginn."
+        },
+        "ablauf": {
+          "name": "Ablauf",
+          "description": "Planmäßiges Vertragsende."
+        },
+        "ende": {
+          "name": "Ende",
+          "description": "Gekündigt bzw. beendet zum."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Freier Text."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Z. B. {\"guthaben\": 1200, \"stand\": \"2026-12-31\"}."
+        },
+        "ausgeblendet": {
+          "name": "Ausblenden",
+          "description": "Vertrag nicht mehr anzeigen und nicht prüfen."
+        }
+      }
+    },
+    "vertrag_anlegen": {
+      "name": "Vertrag oder Konto anlegen",
+      "description": "Legt einen Vertrag ohne Dokument an, z. B. Tagesgeld, Depot oder eine Versicherung, deren Unterlagen fehlen.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Anzeigename."
+        },
+        "versicherer": {
+          "name": "Versicherer/Anbieter",
+          "description": "Name des Anbieters."
+        },
+        "bank": {
+          "name": "Bank",
+          "description": "Bei Konten: Name der Bank (für den Freistellungsauftrag)."
+        },
+        "sparten": {
+          "name": "Sparten",
+          "description": "Liste, z. B. [\"tagesgeld\"] oder [\"haftpflicht\"]."
+        },
+        "beitrag": {
+          "name": "Beitrag",
+          "description": "Beitrag bzw. Sparrate je Zahlung."
+        },
+        "zahlweise": {
+          "name": "Zahlweise",
+          "description": "Zahlweise."
+        },
+        "personen": {
+          "name": "Personen",
+          "description": "Betroffene Personen."
+        },
+        "guthaben": {
+          "name": "Guthaben",
+          "description": "Aktueller Kontostand."
+        },
+        "zins": {
+          "name": "Zins",
+          "description": "Zinssatz pro Jahr in %."
+        },
+        "beginn": {
+          "name": "Beginn",
+          "description": "Beginn."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Freier Text."
+        }
+      }
+    },
+    "vertrag_loeschen": {
+      "name": "Vertrag entfernen",
+      "description": "Entfernt einen von Hand angelegten Vertrag bzw. blendet einen Vertrag aus Dokumenten aus.",
+      "fields": {
+        "vertrag_id": {
+          "name": "Vertrag",
+          "description": "ID des Vertrags."
+        }
+      }
+    },
+    "dokument_zuordnen": {
+      "name": "Dokument zuordnen",
+      "description": "Ordnet ein Dokument einem Vertrag zu oder ignoriert es (Vertrag „ignorieren“). Ohne Vertrag: Zuordnung aufheben.",
+      "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel des Dokuments, z. B. paperless:453."
+        },
+        "vertrag_id": {
+          "name": "Vertrag",
+          "description": "ID des Vertrags oder „ignorieren“."
+        }
+      }
+    },
+    "befund_beantworten": {
+      "name": "Befund beantworten",
+      "description": "Antwort auf einen Befund: ist so gewollt, habe ich geändert, nur Notiz oder zurücksetzen. Beantwortete Befunde zählen nicht mehr als offen.",
+      "fields": {
+        "befund_id": {
+          "name": "Befund",
+          "description": "ID des Befunds."
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "gewollt, geaendert, notiz oder zuruecksetzen."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Begründung oder Erinnerung."
+        }
+      }
+    },
+    "freistellung_speichern": {
+      "name": "Freistellungsauftrag eintragen",
+      "description": "Hinterlegt einen Freistellungsauftrag je Bank (für Überwachung und Plan).",
+      "fields": {
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank."
+        },
+        "betrag": {
+          "name": "Betrag",
+          "description": "Freigestellter Betrag pro Jahr."
+        },
+        "seit": {
+          "name": "Seit",
+          "description": "Gültig ab."
+        },
+        "fuer": {
+          "name": "Für",
+          "description": "gemeinsam oder Name."
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Auftrag entfernen."
+        }
+      }
+    },
+    "ertrag_speichern": {
+      "name": "Kapitalertrag eintragen",
+      "description": "Genutzter Freistellungsbetrag bzw. Kapitalerträge einer Bank in einem Jahr (z. B. aus der Jahressteuerbescheinigung).",
+      "fields": {
+        "bank": {
+          "name": "Bank",
+          "description": "Name der Bank wie beim Freistellungsauftrag."
+        },
+        "jahr": {
+          "name": "Jahr",
+          "description": "Kalenderjahr."
+        },
+        "betrag": {
+          "name": "Betrag",
+          "description": "Kapitalerträge im Jahr (leer = löschen)."
+        }
+      }
+    },
+    "krypto_kauf_speichern": {
+      "name": "Krypto-Posten eintragen",
+      "description": "Kauf, Verkauf oder Belohnung von Hand eintragen (z. B. ohne Kaufbestätigung per Mail) oder einen Posten löschen.",
+      "fields": {
+        "datum": {
+          "name": "Datum",
+          "description": "Datum des Kaufs."
+        },
+        "menge": {
+          "name": "Menge",
+          "description": "Menge der Kryptowährung."
+        },
+        "gesamt_eur": {
+          "name": "Gesamt (€)",
+          "description": "Bezahlt bzw. erhalten inkl. Gebühr."
+        },
+        "gebuehr_eur": {
+          "name": "Gebühr (€)",
+          "description": "Gebühr."
+        },
+        "wert_eur": {
+          "name": "Wert (€)",
+          "description": "Bei Belohnungen: Wert bei Zufluss."
+        },
+        "waehrung": {
+          "name": "Währung",
+          "description": "Z. B. BTC."
+        },
+        "art": {
+          "name": "Art",
+          "description": "Kauf, Verkauf, Belohnung oder Staking."
+        },
+        "referenz": {
+          "name": "Referenz",
+          "description": "Eigene Kennung (optional)."
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Referenz eines Postens, der gelöscht werden soll."
+        }
+      }
+    },
+    "probelauf": {
+      "name": "Probelauf Auslesen",
+      "description": "Liest einen eingefügten Text wie ein Dokument und zeigt, was erkannt wird (zur Fehlersuche).",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Text des Dokuments."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Titel des Dokuments."
+        }
+      }
+    }
+  }
+}

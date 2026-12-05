@@ -1,0 +1,24 @@
+# Hinweise für Claude
+
+## Versionsnummern und Releases
+
+- Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
+- Die Nummer steht an diesen Stellen und muss überall gleich sein (der Test `tests/test_paket.py` prüft das):
+  - `custom_components/pebs_versicherungen/manifest.json` („version“)
+  - `custom_components/pebs_versicherungen/const.py` (`VERSION`)
+  - `custom_components/pebs_versicherungen/frontend/pebs-versicherungen-karte.js` (`VERSION`)
+- Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
+- Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-versicherungs-vertrags-bersicht/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+
+## Datenschutz
+
+- Das Repo ist öffentlich: keine echten Vertragsnummern, Beiträge, Namen, Kennzeichen oder Dokumenttexte in Code, Tests oder Commits. Tests nutzen erfundene Beispiele.
+- Die Integration liest nur (Paperless, WebDAV, IMAP mit `readonly`/`BODY.PEEK`) und speichert keine Zugangsdaten.
+
+## Aufbau
+
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `auslesen.py` (Dokumenttext → Fakten), `vertraege.py` (Belege → Verträge mit Preisverlauf), `pruefung.py` (Befunde), `steuern.py`, `krypto.py`, `diagramme.py`, `wissen.py` (Richtwerte und Quellen mit Stand).
+- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Dienste), `quellen.py` (Paperless, WebDAV, IMAP), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, Karte in `frontend/`.
+- Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann werden alle Dokumente neu gelesen.
+- Zahlen in `wissen.py` (Richtwerte, Steuerwerte, Garantiezins, Verbraucherpreisindex) immer mit Quelle und Stand pflegen; Texte sachlich, keine Produktempfehlungen.

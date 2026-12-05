@@ -1,0 +1,935 @@
+/* peBs Versicherungen & Verträge – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-versicherungen-karte
+ * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
+ * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_versicherungen";
+const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
+
+// Kategorien in fester Reihenfolge = feste Farbe (Farbe folgt der Kategorie, nie dem Rang)
+const KAT_REIHE = ["haus", "haftung", "fahrzeug", "gesundheit", "existenz", "vorsorge", "sonstige"];
+const FARBEN = {
+  hell: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+  dunkel: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+};
+const STATUS_FARBE = { hoch: "#dc3c3d", mittel: "#f18a59", info: "#8a8a8a", gut: "#0aac23" };
+const SCHWERE_TEXT = { hoch: "Wichtig", mittel: "Prüfen", info: "Hinweis" };
+const SCHWERE_ICON = { hoch: "mdi:alert-circle", mittel: "mdi:alert", info: "mdi:information-outline" };
+const STATUS_TEXT = { aktiv: "aktiv", beitragsfrei: "beitragsfrei", gekuendigt: "gekündigt", beendet: "beendet",
+  unklar: "unklar", unbestaetigt: "unbestätigt" };
+const ZAHLWEISEN = ["monatlich", "vierteljährlich", "halbjährlich", "jährlich", "einmalig"];
+const TABS = [
+  ["uebersicht", "Übersicht", "mdi:view-dashboard-outline"], ["vertraege", "Verträge", "mdi:file-document-multiple-outline"],
+  ["pruefung", "Prüfung", "mdi:clipboard-check-outline"], ["diagramme", "Diagramme", "mdi:chart-bar"],
+  ["fristen", "Fristen", "mdi:calendar-clock"], ["steuern", "Steuern", "mdi:bank-transfer"],
+  ["vermoegen", "Vermögen & Krypto", "mdi:piggy-bank-outline"], ["dokumente", "Dokumente", "mdi:folder-open-outline"],
+  ["wissen", "Wissen", "mdi:lightbulb-on-outline"],
+];
+
+const fmtEur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const fmtEur0 = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
+const fmtZahl = (x, n = 2) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: n }).format(x);
+const eur = (x) => (x === null || x === undefined || Number.isNaN(x) ? "–" : fmtEur.format(x));
+const eur0 = (x) => (x === null || x === undefined || Number.isNaN(x) ? "–" : fmtEur0.format(x));
+const datum = (iso) => {
+  if (!iso) return "–";
+  const s = String(iso).slice(0, 10);
+  return s.length === 10 ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
+
+class PebsVersicherungenKarte extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._tab = "uebersicht";
+    this._offen = new Set();
+    this._filter = { status: "laufend", person: "", kategorie: "" };
+    this._d = null;
+    this._fehler = null;
+    this._breite = 600;
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (this._config.tab) this._tab = this._config.tab;
+  }
+
+  getCardSize() { return 14; }
+
+  connectedCallback() {
+    if (!this._beobachter) {
+      this._beobachter = new ResizeObserver((e) => {
+        const b = Math.floor(e[0].contentRect.width);
+        if (b > 0 && Math.abs(b - this._breite) > 24) {
+          this._breite = b;
+          clearTimeout(this._rz);
+          this._rz = setTimeout(() => this._render(), 150);
+        }
+      });
+      this._beobachter.observe(this);
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._beobachter) { this._beobachter.disconnect(); this._beobachter = null; }
+  }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    const stand = hass.states[STATUS_SENSOR]?.attributes?.letzter_lauf;
+    const dunkel = !!hass.themes?.darkMode;
+    if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
+    if (erst || (stand && stand !== this._stand)) {
+      this._stand = stand;
+      this._laden();
+    }
+  }
+
+  get _farben() { return this._dunkel ? FARBEN.dunkel : FARBEN.hell; }
+  _katFarbe(k) { const i = KAT_REIHE.indexOf(k); return this._farben[i >= 0 ? i : 7]; }
+  _katName(k) { return (this._d?.kategorien || {})[k] || k; }
+  _person(p) { return (this._d?.personen || []).find((x) => x.id === p)?.name || String(p).split(".").pop(); }
+
+  async _laden() {
+    if (!this._hass || this._laedt) return;
+    this._laedt = true;
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "daten", service_data: {}, return_response: true });
+      this._d = r.response || r;
+      this._fehler = null;
+    } catch (err) {
+      this._fehler = err?.message || String(err);
+    }
+    this._laedt = false;
+    this._render();
+  }
+
+  async _dienst(service, daten, neuLaden = true) {
+    try {
+      await this._hass.callWS({ type: "call_service", domain: DOMAIN, service, service_data: daten, return_response: true });
+      if (neuLaden) await this._laden();
+      return true;
+    } catch (err) {
+      this._meldung(`Fehler: ${err?.message || err}`);
+      return false;
+    }
+  }
+
+  _meldung(text) {
+    const m = this.shadowRoot.querySelector(".meldung");
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+    clearTimeout(this._mt);
+    this._mt = setTimeout(() => { m.hidden = true; }, 6000);
+  }
+
+  // ------------------------------------------------------------------ Rahmen
+
+  _render() {
+    const d = this._d;
+    const status = this._hass?.states[STATUS_SENSOR];
+    let inhalt;
+    if (this._fehler) inhalt = `<div class="leer">Daten konnten nicht geladen werden: ${esc(this._fehler)}</div>`;
+    else if (!d) inhalt = `<div class="leer">Lade Daten …</div>`;
+    else if (!(d.vertraege || []).length) inhalt = `<div class="leer">Noch keine Verträge gefunden. Läuft die Integration gerade an, kommen die Dokumente in ein paar Minuten (Status: ${esc(status?.state || "–")}).</div>`;
+    else inhalt = this[`_tab_${this._tab}`]?.() ?? "";
+    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span></button>`).join("");
+    const zustand = status?.state || "–";
+    this.shadowRoot.innerHTML = `
+      <style>${this._css()}</style>
+      <ha-card>
+        <div class="kopf">
+          <div><div class="titel">Versicherungen &amp; Verträge</div>
+            <div class="unter">Stand ${esc(d?.stand ? datum(d.stand) + " " + String(d.stand).slice(11, 16) : "–")} · ${esc(zustand)}${(status?.attributes?.meldungen || []).length ? ` · <span class="warn">${esc(status.attributes.meldungen[0])}</span>` : ""}</div></div>
+          <div class="knoepfe">
+            <button class="knopf flach" data-aktion="drucken" title="Übersicht drucken"><ha-icon icon="mdi:printer-outline"></ha-icon></button>
+            <button class="knopf" data-aktion="aktualisieren" title="Dokumente neu holen und prüfen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button>
+          </div>
+        </div>
+        <nav class="tabs">${tabs}</nav>
+        <div class="meldung" hidden></div>
+        <div class="inhalt">${inhalt}</div>
+        <div class="tooltip" hidden></div>
+        <div class="fuss">Sachliche Übersicht mit Quellen – keine Versicherungs-, Anlage- oder Steuerberatung · v${VERSION}</div>
+      </ha-card>`;
+    this._verdrahten();
+  }
+
+  _verdrahten() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { this._tab = b.dataset.tab; this._render(); }));
+    root.querySelectorAll("[data-aktion]").forEach((b) => b.addEventListener("click", (ev) => this._aktion(b, ev)));
+    root.querySelectorAll("[data-filter]").forEach((s) => s.addEventListener("change", () => { this._filter[s.dataset.filter] = s.value; this._render(); }));
+    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
+    // Tooltip für Diagramme (Treffer größer als die Marke)
+    const tip = root.querySelector(".tooltip");
+    root.querySelectorAll("[data-tip]").forEach((el) => {
+      el.addEventListener("mousemove", (ev) => {
+        const karte = root.querySelector("ha-card").getBoundingClientRect();
+        tip.innerHTML = el.dataset.tip;
+        tip.hidden = false;
+        const x = ev.clientX - karte.left + 14;
+        tip.style.left = `${Math.min(x, karte.width - 230)}px`;
+        tip.style.top = `${ev.clientY - karte.top + 14}px`;
+      });
+      el.addEventListener("mouseleave", () => { tip.hidden = true; });
+    });
+  }
+
+  async _aktion(el, ev) {
+    const a = el.dataset.aktion;
+    if (a === "aktualisieren") {
+      el.disabled = true;
+      el.classList.add("dreht");
+      await this._dienst("aktualisieren", {});
+      return;
+    }
+    if (a === "drucken") return this._drucken();
+    if (a === "aufklappen") {
+      const id = el.dataset.id;
+      if (this._offen.has(id)) this._offen.delete(id); else this._offen.add(id);
+      return this._render();
+    }
+    if (a === "zu-vertrag") {
+      this._tab = "vertraege";
+      this._filter.status = "alle";
+      this._offen.add(el.dataset.id);
+      this._render();
+      const ziel = this.shadowRoot.querySelector(`[data-vertrag="${el.dataset.id}"]`);
+      if (ziel) ziel.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (a === "antwort") {
+      const notiz = el.dataset.antwort === "notiz" ? this.shadowRoot.querySelector(`textarea[data-notiz="${el.dataset.befund}"]`)?.value || "" : undefined;
+      const daten = { befund_id: el.dataset.befund, antwort: el.dataset.antwort };
+      if (notiz !== undefined) daten.notiz = notiz;
+      return this._dienst("befund_beantworten", daten);
+    }
+    if (a === "zuordnen") {
+      const sel = this.shadowRoot.querySelector(`select[data-dok="${CSS.escape(el.dataset.dok)}"]`);
+      return this._dienst("dokument_zuordnen", { dokument: el.dataset.dok, vertrag_id: sel?.value || "" });
+    }
+    if (a === "loeschen-vertrag") {
+      if (!confirm("Vertrag entfernen bzw. ausblenden?")) return;
+      return this._dienst("vertrag_loeschen", { vertrag_id: el.dataset.id });
+    }
+    if (a === "fsa-loeschen") return this._dienst("freistellung_speichern", { bank: el.dataset.bank, loeschen: true });
+    if (a === "kauf-loeschen") return this._dienst("krypto_kauf_speichern", { loeschen: el.dataset.ref });
+    return undefined;
+  }
+
+  async _formular(f) {
+    const art = f.dataset.form;
+    const w = (n) => f.querySelector(`[name="${n}"]`)?.value?.trim();
+    const zahl = (n) => { const v = w(n); return v === undefined || v === "" ? undefined : Number(String(v).replace(",", ".")); };
+    if (art === "vertrag") {
+      const daten = { vertrag_id: f.dataset.id };
+      const personen = [...f.querySelectorAll('input[name="personen"]:checked')].map((x) => x.value);
+      daten.personen = personen.length ? personen : "";
+      for (const n of ["status", "zahlweise", "hauptfaelligkeit", "notiz", "name"]) daten[n] = w(n) ?? "";
+      for (const n of ["beitrag", "kuendigung_monate"]) { const z = zahl(n); daten[n] = z === undefined ? "" : z; }
+      daten.ausgeblendet = f.querySelector('input[name="ausgeblendet"]')?.checked ? true : "";
+      if (await this._dienst("vertrag_speichern", daten)) this._meldung("Gespeichert.");
+    } else if (art === "anlegen") {
+      const daten = { name: w("name"), sparten: [w("sparte") || "sonstige"] };
+      for (const n of ["versicherer", "bank", "zahlweise", "notiz"]) if (w(n)) daten[n] = w(n);
+      for (const n of ["beitrag", "guthaben", "zins"]) if (zahl(n) !== undefined) daten[n] = zahl(n);
+      const personen = [...f.querySelectorAll('input[name="personen"]:checked')].map((x) => x.value);
+      if (personen.length) daten.personen = personen;
+      if (!daten.name) return this._meldung("Bitte einen Namen angeben.");
+      if (await this._dienst("vertrag_anlegen", daten)) this._meldung("Angelegt.");
+    } else if (art === "fsa") {
+      if (!w("bank")) return this._meldung("Bitte die Bank angeben.");
+      if (await this._dienst("freistellung_speichern", { bank: w("bank"), betrag: zahl("betrag") || 0, fuer: w("fuer") || "gemeinsam" })) this._meldung("Freistellungsauftrag gespeichert.");
+    } else if (art === "ertrag") {
+      if (!w("bank") || !zahl("jahr")) return this._meldung("Bitte Bank und Jahr angeben.");
+      const daten = { bank: w("bank"), jahr: zahl("jahr") };
+      if (zahl("betrag") !== undefined) daten.betrag = zahl("betrag");
+      if (await this._dienst("ertrag_speichern", daten)) this._meldung("Gespeichert.");
+    } else if (art === "kauf") {
+      const daten = { datum: w("datum"), menge: zahl("menge"), art: w("art") || "kauf", waehrung: w("waehrung") || "BTC" };
+      for (const n of ["gesamt_eur", "gebuehr_eur", "wert_eur"]) if (zahl(n) !== undefined) daten[n] = zahl(n);
+      if (!daten.datum || !daten.menge) return this._meldung("Bitte Datum und Menge angeben.");
+      if (await this._dienst("krypto_kauf_speichern", daten)) this._meldung("Gespeichert.");
+    }
+    return undefined;
+  }
+
+  // ------------------------------------------------------------------ Bausteine
+
+  _kachel(titel, wert, unter = "", icon = "") {
+    return `<div class="kachel">${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}<div class="k-titel">${esc(titel)}</div><div class="k-wert">${wert}</div>${unter ? `<div class="k-unter">${unter}</div>` : ""}</div>`;
+  }
+
+  _schwere(s) {
+    return `<span class="schwere" style="--f:${STATUS_FARBE[s] || STATUS_FARBE.info}"><ha-icon icon="${SCHWERE_ICON[s] || SCHWERE_ICON.info}"></ha-icon>${SCHWERE_TEXT[s] || s}</span>`;
+  }
+
+  _chipStatus(s) { return `<span class="chip st-${esc(s)}">${esc(STATUS_TEXT[s] || s)}</span>`; }
+
+  _quellen(qs) {
+    if (!qs || !qs.length) return "";
+    return `<div class="quellen">Quellen: ${qs.map((q) => (q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.name)}</a>` : esc(q.name))).join(" · ")}</div>`;
+  }
+
+  _vertragName(id) { return (this._d.vertraege || []).find((v) => v.id === id)?.name || id; }
+
+  _legende(eintraege) {
+    return `<div class="legende">${eintraege.map(([name, farbe, muster]) => `<span><i style="background:${farbe}${muster ? ";background-image:repeating-linear-gradient(45deg,transparent 0 3px,rgba(255,255,255,.55) 3px 5px)" : ""}"></i>${esc(name)}</span>`).join("")}</div>`;
+  }
+
+  _tabelle(kopf, zeilen) {
+    return `<details class="tabelle"><summary>Tabelle</summary><table><thead><tr>${kopf.map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${zeilen.map((z) => `<tr>${z.map((x, i) => `<td class="${i ? "zahl" : ""}">${x}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`;
+  }
+
+  // ------------------------------------------------------------------ Diagramme (SVG)
+
+  get _w() { return Math.max(280, Math.min(this._breite - 32, 1100)); }
+
+  _achse(max) {
+    // runde Schritte: 3–5 Linien
+    if (!max || max <= 0) return { max: 1, schritte: [0, 1] };
+    const roh = max / 4;
+    const p = 10 ** Math.floor(Math.log10(roh));
+    const s = [1, 2, 2.5, 5, 10].map((x) => x * p).find((x) => x >= roh) || roh;
+    const oben = Math.ceil(max / s) * s;
+    const schritte = [];
+    for (let v = 0; v <= oben + 1e-9; v += s) schritte.push(v);
+    return { max: oben, schritte };
+  }
+
+  _saeulen({ labels, reihen, hoehe = 230, markiere = -1, kurz = (v) => eur0(v), tipZusatz = null }) {
+    const W = this._w; const links = 56; const rechts = 8; const oben = 18; const unten = 26;
+    const H = hoehe; const ih = H - oben - unten; const iw = W - links - rechts;
+    const summen = labels.map((_, i) => reihen.reduce((a, r) => a + (r.werte[i] || 0), 0));
+    const ax = this._achse(Math.max(...summen, 0));
+    const band = iw / Math.max(labels.length, 1);
+    const bw = Math.min(24, band * 0.6);
+    const y = (v) => oben + ih - (v / ax.max) * ih;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const t of ax.schritte) s += `<line x1="${links}" x2="${W - rechts}" y1="${y(t)}" y2="${y(t)}" class="gitter"/><text x="${links - 6}" y="${y(t) + 4}" class="achse" text-anchor="end">${esc(kurz(t))}</text>`;
+    s += `<line x1="${links}" x2="${W - rechts}" y1="${y(0)}" y2="${y(0)}" class="basis"/>`;
+    labels.forEach((lab, i) => {
+      const x = links + band * i + (band - bw) / 2;
+      let basis = 0;
+      const sichtbar = reihen.filter((r) => (r.werte[i] || 0) > 0);
+      sichtbar.forEach((r, j) => {
+        const v = r.werte[i] || 0;
+        const y0 = y(basis); const y1 = y(basis + v);
+        const h = Math.max(0, y0 - y1 - (j > 0 ? 2 : 0));
+        const oberstes = j === sichtbar.length - 1;
+        const muster = i === markiere ? ` fill-opacity="0.55"` : "";
+        if (oberstes && h > 4) {
+          const r4 = 4;
+          s += `<path d="M${x},${y0 - (j > 0 ? 2 : 0)} V${y1 + r4} Q${x},${y1} ${x + r4},${y1} H${x + bw - r4} Q${x + bw},${y1} ${x + bw},${y1 + r4} V${y0 - (j > 0 ? 2 : 0)} Z" fill="${r.farbe}"${muster}/>`;
+        } else if (h > 0) {
+          s += `<rect x="${x}" y="${y1}" width="${bw}" height="${h}" fill="${r.farbe}"${muster}/>`;
+        }
+        basis += v;
+      });
+      const schritt = Math.ceil(labels.length / Math.max(1, Math.floor(iw / 46)));
+      // Summen nur so dicht, dass sie nicht überlappen (sonst trägt der Tooltip/Tabelle den Wert)
+      const labelSchritt = band < 46 ? Math.ceil(46 / band) : 1;
+      if (summen[i] > 0 && i % labelSchritt === 0) s += `<text x="${x + bw / 2}" y="${y(summen[i]) - 5}" class="wert" text-anchor="middle">${esc(kurz(summen[i]))}</text>`;
+      if (i % schritt === 0) s += `<text x="${x + bw / 2}" y="${H - 8}" class="achse" text-anchor="middle">${esc(lab)}${i === markiere ? "*" : ""}</text>`;
+      const tip = `<b>${esc(lab)}${i === markiere ? " (Prognose)" : ""}</b><br>${sichtbar.slice().reverse().map((r) => `<i style="background:${r.farbe}"></i>${esc(r.name)}: ${eur(r.werte[i])}`).join("<br>")}<br><b>Summe: ${eur(summen[i])}</b>${tipZusatz ? tipZusatz(i) : ""}`;
+      s += `<rect x="${links + band * i}" y="${oben}" width="${band}" height="${ih}" fill="transparent" data-tip="${esc(tip)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  _balkenH(zeilen, { kurz = (v) => eur0(v), breiteName = 150 } = {}) {
+    const W = this._w; const zh = 30; const H = zeilen.length * zh + 8;
+    const links = Math.min(breiteName, W * 0.42); const rechts = 70;
+    const max = Math.max(...zeilen.map((z) => z.wert), 1);
+    const iw = W - links - rechts;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    zeilen.forEach((z, i) => {
+      const y = 4 + i * zh; const b = Math.max(2, (z.wert / max) * iw); const bh = 16;
+      const name = z.name.length > 28 ? `${z.name.slice(0, 27)}…` : z.name;
+      s += `<text x="${links - 8}" y="${y + bh / 2 + 5}" class="achse" text-anchor="end">${esc(name)}</text>`;
+      s += `<path d="M${links},${y + 4} H${links + b - 4} Q${links + b},${y + 4} ${links + b},${y + 8} V${y + bh} Q${links + b},${y + bh + 4} ${links + b - 4},${y + bh + 4} H${links} Z" fill="${z.farbe}"/>`;
+      if (z.zusatz) s += `<rect x="${links + b + 2}" y="${y + 4}" width="${Math.max(2, (z.zusatz / max) * iw)}" height="${bh}" fill="${z.farbe}" fill-opacity="0.35"/>`;
+      s += `<text x="${links + b + (z.zusatz ? (z.zusatz / max) * iw + 6 : 6)}" y="${y + bh / 2 + 5}" class="wert">${esc(kurz(z.wert))}</text>`;
+      s += `<rect x="0" y="${y}" width="${W}" height="${zh}" fill="transparent" data-tip="${esc(z.tip || `<b>${esc(z.name)}</b><br>${eur(z.wert)}`)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  _linien({ reihen, referenz = null, hoehe = 240, einheit = "", minY = null }) {
+    const W = this._w; const links = 44; const rechts = 12; const oben = 14; const unten = 26;
+    const H = hoehe; const ih = H - oben - unten; const iw = W - links - rechts;
+    const alle = reihen.flatMap((r) => r.punkte).concat(referenz ? referenz.punkte : []);
+    if (!alle.length) return "";
+    const t = (p) => new Date(p.datum).getTime();
+    const t0 = Math.min(...alle.map(t)); const t1 = Math.max(...alle.map(t)) || t0 + 1;
+    const werte = alle.map((p) => p.wert);
+    const lo = minY ?? Math.min(...werte); const hi = Math.max(...werte);
+    const schritt0 = this._achse(Math.max(hi - lo, 1)).schritte[1] || 1;
+    const basis = minY ?? Math.floor(lo / schritt0) * schritt0;
+    const ax = this._achse(Math.max(hi - basis, 1));
+    const yv = (v) => oben + ih - ((v - basis) / (ax.max)) * ih;
+    const xt = (ms) => links + ((ms - t0) / Math.max(t1 - t0, 1)) * iw;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const st of ax.schritte) s += `<line x1="${links}" x2="${W - rechts}" y1="${yv(basis + st)}" y2="${yv(basis + st)}" class="gitter"/><text x="${links - 6}" y="${yv(basis + st) + 4}" class="achse" text-anchor="end">${esc(fmtZahl(basis + st, 0))}${esc(einheit)}</text>`;
+    const j0 = new Date(t0).getFullYear(); const j1 = new Date(t1).getFullYear();
+    for (let j = j0; j <= j1 + 1; j += 1) {
+      const ms = new Date(`${j}-01-01`).getTime();
+      if (ms < t0 || ms > t1) continue;
+      s += `<line x1="${xt(ms)}" x2="${xt(ms)}" y1="${oben}" y2="${oben + ih}" class="gitter"/><text x="${xt(ms)}" y="${H - 8}" class="achse" text-anchor="middle">${j}</text>`;
+    }
+    if (referenz && referenz.punkte.length > 1) {
+      const pfad = referenz.punkte.map((p, i) => `${i ? "L" : "M"}${xt(t(p))},${yv(p.wert)}`).join(" ");
+      s += `<path d="${pfad}" class="referenz"/>`;
+    }
+    reihen.forEach((r) => {
+      if (r.punkte.length > 1) {
+        const pfad = r.punkte.map((p, i) => `${i ? "L" : "M"}${xt(t(p))},${yv(p.wert)}`).join(" ");
+        s += `<path d="${pfad}" fill="none" stroke="${r.farbe}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }
+      r.punkte.forEach((p) => {
+        s += `<circle cx="${xt(t(p))}" cy="${yv(p.wert)}" r="4" fill="${r.farbe}" class="ring"/>`;
+        s += `<circle cx="${xt(t(p))}" cy="${yv(p.wert)}" r="12" fill="transparent" data-tip="${esc(`<b>${esc(r.name)}</b><br>${datum(p.datum)}: ${esc(p.text || fmtZahl(p.wert, 1) + einheit)}`)}"/>`;
+      });
+    });
+    return s + "</svg>";
+  }
+
+  _zeitleiste(fristen) {
+    const W = this._w; const H = 96; const links = 10; const rechts = 10; const iw = W - links - rechts;
+    const heute = new Date(new Date().toISOString().slice(0, 10)).getTime();
+    const ende = heute + 365 * 86400000;
+    const x = (ms) => links + ((ms - heute) / (ende - heute)) * iw;
+    const farbe = { kuendigung: this._farben[0], sonderkuendigung: STATUS_FARBE.hoch, ablauf: this._farben[6], beitrag: this._farben[1], steuer: this._farben[5], krypto: this._farben[3] };
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img"><line x1="${links}" x2="${W - rechts}" y1="48" y2="48" class="basis"/>`;
+    for (let m = 0; m <= 12; m += 1) {
+      const d = new Date(heute); d.setMonth(d.getMonth() + m, 1);
+      if (d.getTime() > ende) break;
+      s += `<line x1="${x(d.getTime())}" x2="${x(d.getTime())}" y1="44" y2="52" class="basis"/>`;
+      if (m % (W < 500 ? 3 : 2) === 0) s += `<text x="${x(d.getTime())}" y="70" class="achse" text-anchor="${m === 0 ? "start" : "middle"}">${d.toLocaleDateString("de-DE", { month: "short", year: "2-digit" })}</text>`;
+    }
+    const belegt = {};
+    fristen.filter((f) => { const ms = new Date(f.datum).getTime(); return ms >= heute && ms <= ende; }).forEach((f) => {
+      const ms = new Date(f.datum).getTime(); const px = Math.round(x(ms) / 8);
+      belegt[px] = (belegt[px] || 0) + 1;
+      const y = 48 - (belegt[px] - 1) * 10;
+      s += `<circle cx="${x(ms)}" cy="${y}" r="${f.wichtig ? 6 : 4}" fill="${farbe[f.art] || this._farben[6]}" class="ring"/>`;
+      s += `<circle cx="${x(ms)}" cy="${y}" r="12" fill="transparent" data-tip="${esc(`<b>${datum(f.datum)}</b><br>${esc(f.titel)}`)}"/>`;
+    });
+    s += `<text x="${links}" y="20" class="achse">heute</text></svg>`;
+    return s + this._legende([["Kündigungsfrist", farbe.kuendigung], ["Sonderkündigung", farbe.sonderkuendigung], ["neuer Beitrag", farbe.beitrag], ["Ablauf", farbe.ablauf], ["Steuer", farbe.steuer], ["Krypto steuerfrei", farbe.krypto]]);
+  }
+
+  // ------------------------------------------------------------------ Tab: Übersicht
+
+  _tab_uebersicht() {
+    const d = this._d; const s = d.diagramme.summen; const pr = d.pruefung;
+    const offen = (pr.befunde || []).filter((b) => b.offen);
+    const frist = (d.diagramme.fristen || []).find((f) => f.wichtig && tageBis(f.datum) >= 0) || (d.diagramme.fristen || []).find((f) => tageBis(f.datum) >= 0);
+    const kr = d.krypto;
+    const kacheln = [
+      this._kachel("Beiträge pro Jahr", eur0(s.jahresbeitraege), `${eur0(s.monatlich)} im Monat · ${s.anzahl_aktiv} laufende Verträge`, "mdi:shield-account"),
+      this._kachel("davon Versicherungen", eur0(s.versicherungen), `Vorsorge &amp; Sparen: ${eur0(s.vorsorge_sparen)}`, "mdi:umbrella-outline"),
+      this._kachel("Sparpotenzial", eur0(pr.sparpotenzial), "pro Jahr, geschätzt", "mdi:piggy-bank-outline"),
+      this._kachel("Offene Befunde", `${offen.length}`, `${pr.anzahl.hoch} wichtig · ${pr.anzahl.mittel} prüfen · ${pr.anzahl.info} Hinweise`, "mdi:clipboard-alert-outline"),
+      this._kachel("Vorsorge- & Sparvermögen", eur0(d.diagramme.vermoegen.summe), "Rückkaufswerte, Guthaben, Krypto", "mdi:bank-outline"),
+      kr ? this._kachel(`${kr.waehrung} bei Coinbase`, eur0(kr.wert_eur), `${kr.gewinn_eur >= 0 ? "+" : ""}${eur0(kr.gewinn_eur)} (${fmtZahl(kr.gewinn_prozent ?? 0, 1)} %) auf ${eur0(kr.kosten_bestand_eur)}`, "mdi:bitcoin") : "",
+      frist ? this._kachel("Nächste Frist", datum(frist.datum), esc(frist.titel), "mdi:calendar-alert") : "",
+    ].join("");
+    const anteile = KAT_REIHE.filter((k) => s.je_kategorie[k]).map((k) => [k, s.je_kategorie[k]]);
+    const gesamt = anteile.reduce((a, [, v]) => a + v, 0) || 1;
+    const W = this._w;
+    let x = 0;
+    let balken = `<svg class="diagramm" width="${W}" height="34" viewBox="0 0 ${W} 34">`;
+    anteile.forEach(([k, v], i) => {
+      const b = (v / gesamt) * W - (i < anteile.length - 1 ? 2 : 0);
+      balken += `<rect x="${x}" y="4" width="${Math.max(b, 1)}" height="24" rx="4" fill="${this._katFarbe(k)}" data-tip="${esc(`<b>${esc(this._katName(k))}</b><br>${eur(v)} im Jahr (${fmtZahl((v / gesamt) * 100, 1)} %)`)}"/>`;
+      x += b + 2;
+    });
+    balken += "</svg>";
+    const legende = this._legende(anteile.map(([k, v]) => [`${this._katName(k)} ${eur0(v)} (${fmtZahl((v / gesamt) * 100, 0)} %)`, this._katFarbe(k)]));
+    const top = offen.filter((b) => b.schwere !== "info").slice(0, 6).map((b) => this._befundKurz(b)).join("");
+    return `<div class="kacheln">${kacheln}</div>
+      <h3>Beiträge je Kategorie</h3>${balken}${legende}
+      <h3>Wichtigste offene Befunde</h3>${top || '<div class="leer klein">Keine offenen Befunde mit Handlungsbedarf.</div>'}
+      ${offen.length > 6 ? `<button class="knopf flach" data-tab="pruefung">Alle ${offen.length} Befunde</button>` : ""}`;
+  }
+
+  _befundKurz(b) {
+    return `<div class="befund kurz">${this._schwere(b.schwere)}<div class="b-text"><b>${esc(b.titel)}</b>${b.ersparnis ? ` <span class="spar">bis ${eur0(b.ersparnis)}/Jahr</span>` : ""}${b.frist ? ` <span class="frist">Frist ${datum(b.frist)}</span>` : ""}</div></div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Verträge
+
+  _tab_vertraege() {
+    const d = this._d; const f = this._filter;
+    const personen = d.personen || [];
+    let liste = d.vertraege || [];
+    if (f.status === "laufend") liste = liste.filter((v) => ["aktiv", "gekuendigt", "beitragsfrei", "unklar", "unbestaetigt"].includes(v.status));
+    else if (f.status !== "alle") liste = liste.filter((v) => v.status === f.status);
+    if (f.person) liste = liste.filter((v) => (v.personen || []).includes(f.person) || (f.person === "haushalt" && !(v.personen || []).length));
+    if (f.kategorie) liste = liste.filter((v) => v.kategorie === f.kategorie);
+    const filter = `<div class="filter">
+      <select data-filter="status"><option value="laufend" ${f.status === "laufend" ? "selected" : ""}>laufend</option><option value="alle" ${f.status === "alle" ? "selected" : ""}>alle</option>${Object.entries(STATUS_TEXT).map(([k, t]) => `<option value="${k}" ${f.status === k ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <select data-filter="person"><option value="">alle Personen</option>${personen.map((p) => `<option value="${esc(p.id)}" ${f.person === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}<option value="haushalt" ${f.person === "haushalt" ? "selected" : ""}>ohne Person</option></select>
+      <select data-filter="kategorie"><option value="">alle Kategorien</option>${KAT_REIHE.map((k) => `<option value="${k}" ${f.kategorie === k ? "selected" : ""}>${esc(this._katName(k))}</option>`).join("")}</select>
+      <span class="anzahl">${liste.length} Verträge · ${eur0(liste.reduce((a, v) => a + (v.jahresbeitrag_laufend || 0), 0))}/Jahr</span></div>`;
+    const zeilen = liste.map((v) => this._vertragZeile(v)).join("");
+    return `${filter}<div class="liste">${zeilen}</div>
+      <details class="neu"><summary><ha-icon icon="mdi:plus"></ha-icon> Vertrag oder Konto ohne Dokument anlegen</summary>${this._anlegenForm()}</details>`;
+  }
+
+  _vertragZeile(v) {
+    const offen = this._offen.has(v.id);
+    const befunde = (this._d.pruefung.befunde || []).filter((b) => b.offen && (b.vertraege || []).includes(v.id));
+    const markiert = befunde.find((b) => b.schwere === "hoch") ? "hoch" : befunde.find((b) => b.schwere === "mittel") ? "mittel" : "";
+    const personen = (v.personen_namen || []).join(", ");
+    const kopf = `<div class="v-kopf" data-aktion="aufklappen" data-id="${esc(v.id)}">
+      <i class="kat" style="background:${this._katFarbe(v.kategorie)}"></i>
+      <div class="v-name"><b>${esc(v.name)}</b><span class="v-unter">${esc(v.versicherer || "")}${v.vermittler ? ` (über ${esc(v.vermittler)})` : ""}${v.nummer ? ` · Nr. ${esc(v.nummer)}` : ""}${personen ? ` · ${esc(personen)}` : ""}</span></div>
+      <div class="v-rechts">${markiert ? this._schwere(markiert) : ""}${this._chipStatus(v.status)}<span class="v-betrag">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? `${eur(v.beitrag)} <small>${esc(v.zahlweise || "")}</small><br><small>${eur0(v.jahresbeitrag)}/Jahr</small>` : `<small>${v.hauptsparte === "drv" ? "über das Gehalt" : "Beitrag unbekannt"}</small>`}</span></div></div>`;
+    return `<div class="vertrag ${offen ? "offen" : ""}" data-vertrag="${esc(v.id)}">${kopf}${offen ? this._vertragDetail(v, befunde) : ""}</div>`;
+  }
+
+  _vertragDetail(v, befunde) {
+    const zeile = (k, w) => (w === null || w === undefined || w === "" ? "" : `<tr><th>${esc(k)}</th><td>${w}</td></tr>`);
+    const werte = v.werte || {};
+    const wertText = {
+      rueckkaufswert: "Rückkaufswert", rueckkaufswert_garantiert: "Rückkaufswert garantiert", ablauf_garantiert: "Ablaufleistung garantiert",
+      ablauf_gesamt: "Ablaufleistung prognostiziert", ablauf_prognose_4: "Prognose bei 4 %", ablauf_prognose_6: "Prognose bei 6 %", todesfall: "Todesfallleistung",
+      beitragssumme: "Summe gezahlter Beiträge", rente_garantiert: "garantierte Rente/Monat", kapital_garantiert: "garantiertes Kapital",
+      bausparsumme: "Bausparsumme", guthaben: "Guthaben", guthabenzinsen: "Guthabenzinsen", darlehen: "Policendarlehen",
+      drv_anwartschaft: "Rente bisher (Monat)", drv_hochrechnung: "Rente hochgerechnet (Monat)", drv_erwerbsminderung: "Erwerbsminderungsrente (Monat)",
+      wert: "Wert", investiert: "investiert", gewinn: "Gewinn/Verlust",
+    };
+    const werteZeilen = Object.entries(wertText).filter(([k]) => werte[k] !== undefined && werte[k] !== null).map(([k, t]) => zeile(t, eur(werte[k]))).join("");
+    const bew = v.bewertung || {};
+    const teile = v.teile ? Object.entries(v.teile).map(([k, t]) => `${esc(t.name || this._d.sparten?.[k] || k)}: ${eur(t.beitrag)} ${esc(t.zahlweise || "")}`).join("<br>") : "";
+    const fakten = `<table class="fakten">
+      ${zeile("Sparten", (v.sparten || []).map((s) => esc(this._d.sparten?.[s] || s)).join(", "))}
+      ${zeile("Bewertung", bew.stufe ? `${esc(bew.text)}${(bew.teile || []).length > 1 ? `<br><small>${bew.teile.map((t) => `${esc(t.name)}: ${esc(t.text)}`).join(" · ")}</small>` : ""}` : "")}
+      ${zeile("Aufteilung", teile)}
+      ${zeile("Umfang", esc((v.umfang || []).join(" · ")))}
+      ${zeile("Bausteine", esc((v.bausteine || []).join(" · ")))}
+      ${zeile("Objekt", esc(v.objekt || ""))}
+      ${zeile("Beginn", v.beginn ? datum(v.beginn) : "")}
+      ${zeile("Ablauf", v.ablauf ? datum(v.ablauf) : "")}
+      ${zeile("Hauptfälligkeit", v.hauptfaelligkeit ? `${esc(v.hauptfaelligkeit.slice(3))}.${esc(v.hauptfaelligkeit.slice(0, 2))}.${v.hauptfaelligkeit_abgeleitet ? " <small>(aus dem Beginn abgeleitet)</small>" : ""}` : "")}
+      ${zeile("Kündigen bis", v.kuendigen_bis ? `${datum(v.kuendigen_bis)} <small>(${v.kuendigung_monate} Monat(e) vor ${datum(v.naechste_faelligkeit)})</small>` : "")}
+      ${zeile("Sonderkündigung", v.sonderkuendigung ? `${esc(v.sonderkuendigung.grund)}<br><small>Frist ab Zugang (ca. ${datum(v.sonderkuendigung.zugang_ca)}): bis ca. ${datum(v.sonderkuendigung.frist_bis)}</small>` : "")}
+      ${zeile("Künftiger Beitrag", v.kuenftig ? `${eur(v.kuenftig.jahresbeitrag)}/Jahr ab ${datum(v.kuenftig.datum)}` : "")}
+      ${zeile("Selbstbeteiligung", v.sb !== null && v.sb !== undefined ? eur0(v.sb) : "")}
+      ${zeile("Wohnfläche", v.wohnflaeche ? `${v.wohnflaeche} m²` : "")}
+      ${zeile("Versicherungssumme", v.summe ? eur0(v.summe) : "")}
+      ${zeile("Fonds", (v.fonds || []).map((f) => `${esc(f.name)}: ${fmtZahl(f.anteile, 3)} Anteile × ${eur(f.kurs)} = ${eur(f.wert)}`).join("<br>"))}
+      ${werteZeilen}
+      ${zeile("Stand der Werte", werte.stand ? datum(werte.stand) : "")}
+      ${zeile("Status", v.hinweis_status ? esc(v.hinweis_status) : "")}
+      ${zeile("Notiz", esc(v.notiz || ""))}
+      ${zeile("Vorgänger", v.vorgaenger ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vorgaenger)}">${esc(this._vertragName(v.vorgaenger))}</a>` : "")}
+      ${zeile("Nachfolger", v.nachfolger ? `<a data-aktion="zu-vertrag" data-id="${esc(v.nachfolger)}">${esc(this._vertragName(v.nachfolger))}</a>` : "")}
+      ${zeile("ID", `<code>${esc(v.id)}</code>`)}
+    </table>`;
+    // Preisverlauf (mit Vorgängern)
+    const kette = []; let x = v; let n = 0;
+    while (x && n < 6) { kette.unshift(x); x = (this._d.vertraege || []).find((y) => y.id === x.vorgaenger); n += 1; }
+    const punkte = kette.flatMap((k) => (k.verlauf || []).map((p) => ({ datum: p.datum, wert: p.jahresbeitrag, text: `${eur(p.jahresbeitrag)}/Jahr (${p.zahlweise || "–"})${k.id !== v.id ? " – Vorgänger" : ""}` })));
+    if (v.kuenftig) punkte.push({ datum: v.kuenftig.datum, wert: v.kuenftig.jahresbeitrag, text: `${eur(v.kuenftig.jahresbeitrag)}/Jahr (angekündigt)` });
+    const verlauf = punkte.length > 1 ? `<h4>Preisverlauf (Jahresbeitrag)</h4>${this._linien({ reihen: [{ name: v.name, farbe: this._katFarbe(v.kategorie), punkte }], hoehe: 180, einheit: " €", minY: 0 })}` : "";
+    const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
+    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)} <small>${esc(dk.art || "")}</small></li>`).join("");
+    const bef = befunde.map((b) => this._befund(b, true)).join("");
+    return `<div class="v-detail">${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
+      ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
+      <details class="bearbeiten"><summary><ha-icon icon="mdi:pencil-outline"></ha-icon> Angaben korrigieren</summary>${this._vertragForm(v)}</details></div>`;
+  }
+
+  _personenAuswahl(gewaehlt) {
+    return `<div class="personen">${(this._d.personen || []).map((p) => `<label><input type="checkbox" name="personen" value="${esc(p.id)}" ${(gewaehlt || []).includes(p.id) ? "checked" : ""}>${esc(p.name)}</label>`).join("")}</div>`;
+  }
+
+  _vertragForm(v) {
+    const e = v.eingabe || {};
+    return `<form data-form="vertrag" data-id="${esc(v.id)}" class="formular">
+      <label>Name<input name="name" value="${esc(e.name || "")}" placeholder="${esc(v.name)}"></label>
+      <label>Personen</label>${this._personenAuswahl(v.personen)}
+      <label>Status<select name="status"><option value="">aus Dokumenten (${esc(STATUS_TEXT[v.status] || v.status)})</option>${Object.entries(STATUS_TEXT).map(([k, t]) => `<option value="${k}" ${e.status === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label>Beitrag je Zahlung (€)<input name="beitrag" inputmode="decimal" value="${esc(e.beitrag ?? "")}" placeholder="${esc(v.beitrag ?? "")}"></label>
+      <label>Zahlweise<select name="zahlweise"><option value="">aus Dokumenten (${esc(v.zahlweise || "–")})</option>${ZAHLWEISEN.map((z) => `<option ${e.zahlweise === z ? "selected" : ""}>${z}</option>`).join("")}</select></label>
+      <label>Hauptfälligkeit (MM-TT)<input name="hauptfaelligkeit" value="${esc(e.hauptfaelligkeit || "")}" placeholder="${esc(v.hauptfaelligkeit || "z. B. 01-01")}"></label>
+      <label>Kündigungsfrist (Monate)<input name="kuendigung_monate" inputmode="numeric" value="${esc(e.kuendigung_monate ?? "")}" placeholder="${esc(v.kuendigung_monate ?? 3)}"></label>
+      <label>Notiz<textarea name="notiz" rows="2">${esc(e.notiz || v.notiz || "")}</textarea></label>
+      <label class="zeile"><input type="checkbox" name="ausgeblendet" ${e.ausgeblendet ? "checked" : ""}> ausblenden (nicht anzeigen, nicht prüfen)</label>
+      <div class="knoepfe"><button class="knopf" type="submit">Speichern</button>${v.quelle === "manuell" ? `<button class="knopf flach" type="button" data-aktion="loeschen-vertrag" data-id="${esc(v.id)}">Löschen</button>` : ""}</div>
+      <small>Leere Felder = Angabe aus den Dokumenten. Eigene Angaben gehen immer vor.</small></form>`;
+  }
+
+  _anlegenForm(sparteVorgabe = "") {
+    const sparten = Object.entries(this._d.sparten || {});
+    return `<form data-form="anlegen" class="formular">
+      <label>Name<input name="name" placeholder="z. B. Tagesgeld, Privathaftpflicht"></label>
+      <label>Art<select name="sparte">${sparten.map(([k, t]) => `<option value="${k}" ${k === sparteVorgabe ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+      <label>Versicherer/Anbieter<input name="versicherer"></label>
+      <label>Bank (bei Konten)<input name="bank"></label>
+      <label>Beitrag bzw. Sparrate (€)<input name="beitrag" inputmode="decimal"></label>
+      <label>Zahlweise<select name="zahlweise"><option value=""></option>${ZAHLWEISEN.map((z) => `<option>${z}</option>`).join("")}</select></label>
+      <label>Guthaben (€)<input name="guthaben" inputmode="decimal"></label>
+      <label>Zins (% pro Jahr)<input name="zins" inputmode="decimal"></label>
+      <label>Personen</label>${this._personenAuswahl([])}
+      <label>Notiz<textarea name="notiz" rows="2"></textarea></label>
+      <div class="knoepfe"><button class="knopf" type="submit">Anlegen</button></div></form>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Prüfung
+
+  _befund(b, kompakt = false) {
+    const a = b.antwort;
+    const vertraege = (b.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
+    const antwortText = a ? `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc({ gewollt: "Ist so gewollt", geaendert: "Geändert", notiz: "Notiz" }[a.art] || a.art)} am ${datum(a.zeit)}${a.notiz ? `: ${esc(a.notiz)}` : ""}</div>` : "";
+    const knoepfe = `<div class="knoepfe klein">
+      ${!a || a.art === "notiz" ? `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="gewollt">Ist so gewollt</button><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="geaendert">Habe ich geändert</button>` : `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`}
+      <details class="notiz"><summary>Notiz</summary><textarea data-notiz="${esc(b.id)}" rows="2">${esc(a?.notiz || "")}</textarea><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="notiz">Notiz speichern</button></details></div>`;
+    return `<div class="befund ${b.offen ? "" : "erledigt"}">
+      <div class="b-kopf">${this._schwere(b.schwere)}<b>${esc(b.titel)}</b></div>
+      <div class="b-zahlen">${b.ersparnis ? `<span class="spar">Ersparnis bis ${eur0(b.ersparnis)}/Jahr${b.ersparnis_art === "geschaetzt" ? " (geschätzt)" : ""}</span>` : ""}${b.mehrkosten ? `<span class="rauf">+${eur0(b.mehrkosten)}/Jahr</span>` : ""}${b.frist ? `<span class="frist">Frist ${datum(b.frist)}${tageBis(b.frist) >= 0 ? ` (in ${tageBis(b.frist)} Tagen)` : " (vorbei)"}</span>` : ""}${b.erstmals ? `<span class="seit">seit ${datum(b.erstmals)}</span>` : ""}</div>
+      <p>${esc(b.text)}</p>${b.tipp ? `<p class="tipp"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${esc(b.tipp)}</p>` : ""}
+      ${!kompakt && vertraege ? `<div class="klein">Vertrag: ${vertraege}</div>` : ""}${this._quellen(b.quellen)}${antwortText}${knoepfe}</div>`;
+  }
+
+  _tab_pruefung() {
+    const pr = this._d.pruefung;
+    const gruppen = [["hoch", "Wichtig"], ["mittel", "Prüfen"], ["info", "Hinweise"]];
+    const offen = (pr.befunde || []).filter((b) => b.offen);
+    const erledigt = (pr.befunde || []).filter((b) => !b.offen);
+    let s = `<div class="hinweis">${esc(pr.hinweis)} Sparpotenzial gesamt: <b>${eur0(pr.sparpotenzial)}</b> pro Jahr (offene Befunde, je Vertrag höchstens dessen Beitrag).</div>`;
+    for (const [k, t] of gruppen) {
+      const liste = offen.filter((b) => b.schwere === k);
+      if (liste.length) s += `<h3>${t} (${liste.length})</h3>${liste.map((b) => this._befund(b)).join("")}`;
+    }
+    if (erledigt.length) s += `<details class="erledigt-liste"><summary>Beantwortet (${erledigt.length})</summary>${erledigt.map((b) => this._befund(b)).join("")}</details>`;
+    const verlauf = this._d.befund_verlauf || [];
+    if (verlauf.length) s += `<details><summary>Erledigte Befunde (Verlauf)</summary><ul class="klein">${verlauf.map((h) => `<li>${datum(h.erstmals)} – ${datum(h.erledigt)}: ${esc(h.titel)}${h.ersparnis ? ` (${eur0(h.ersparnis)}/Jahr)` : ""}</li>`).join("")}</ul></details>`;
+    return s;
+  }
+
+  // ------------------------------------------------------------------ Tab: Diagramme
+
+  _tab_diagramme() {
+    const d = this._d; const dg = d.diagramme; const teile = [];
+    // 1. Beiträge je Jahr
+    const jk = dg.jahreskosten;
+    if (jk.jahre.length) {
+      const kats = KAT_REIHE.filter((k) => jk.reihen[k]);
+      const reihen = kats.map((k) => ({ key: k, name: this._katName(k), farbe: this._katFarbe(k), werte: jk.reihen[k] }));
+      const markiere = jk.jahre.indexOf(jk.prognose_ab);
+      teile.push(`<section><h3>Beiträge je Jahr</h3><div class="unter">Stichtag Jahresmitte, laufendes Jahr: heute${markiere >= 0 ? "; * = angekündigte Beiträge" : ""}. ${jk.geschaetzt.some((x) => x > 0) ? "Vor dem ersten Dokument eines Vertrags ist dessen erster bekannter Beitrag angenommen (geschätzt)." : ""}</div>
+        ${this._saeulen({ labels: jk.jahre.map(String), reihen, markiere, tipZusatz: (i) => (jk.geschaetzt[i] ? `<br><small>davon geschätzt: ${eur(jk.geschaetzt[i])}</small>` : "") })}
+        ${this._legende(reihen.map((r) => [r.name, r.farbe]))}
+        ${this._tabelle(["Jahr", ...reihen.map((r) => r.name), "Summe", "geschätzt"], jk.jahre.map((j, i) => [j, ...reihen.map((r) => eur0(r.werte[i])), eur0(reihen.reduce((a, r) => a + r.werte[i], 0)), eur0(jk.geschaetzt[i])]))}</section>`);
+    }
+    // 2. Abbuchungen nächste 12 Monate
+    const zk = dg.zahlkalender;
+    if (zk.monate.length) {
+      const kats = KAT_REIHE.filter((k) => zk.reihen[k]);
+      const reihen = kats.map((k) => ({ name: this._katName(k), farbe: this._katFarbe(k), werte: zk.reihen[k] }));
+      const labels = zk.monate.map((m) => new Date(`${m}-01`).toLocaleDateString("de-DE", { month: "short", year: "2-digit" }));
+      teile.push(`<section><h3>Abbuchungen der nächsten 12 Monate</h3><div class="unter">Aus Zahlweise und Fälligkeit – ohne Gewähr für das genaue Abbuchungsdatum.</div>
+        ${this._saeulen({ labels, reihen, tipZusatz: (i) => `<br><small>${(zk.posten[i] || []).map((p) => `${esc(p.name)}: ${eur(p.betrag)}`).join("<br>")}</small>` })}
+        ${this._legende(reihen.map((r) => [r.name, r.farbe]))}
+        ${this._tabelle(["Monat", "Betrag", "Posten"], zk.monate.map((m, i) => [labels[i], eur(reihen.reduce((a, r) => a + r.werte[i], 0)), (zk.posten[i] || []).map((p) => esc(p.name)).join(", ")]))}</section>`);
+    }
+    // 3. Je Person
+    const jp = dg.summen.je_person || {};
+    const zeilenP = Object.entries(jp).sort((a, b) => b[1] - a[1]).map(([p, v]) => ({ name: p === "haushalt" ? "Haushalt / Objekt" : this._person(p), wert: v, farbe: this._farben[0] }));
+    if (zeilenP.length) teile.push(`<section><h3>Beiträge je Person</h3><div class="unter">Personenbezogene Verträge (z. B. Unfall, Zahn, Vorsorge) anteilig; Haus, Haftpflicht, Kfz beim Haushalt.</div>${this._balkenH(zeilenP)}</section>`);
+    // 4. Preisentwicklung als Index
+    const pi = dg.preisindex;
+    if ((pi.reihen || []).length) {
+      const reihen = pi.reihen.slice(0, 8).map((r, i) => ({ name: r.name, farbe: this._farben[i % 8], punkte: r.punkte.map((p) => ({ datum: p.datum, wert: p.index, text: `Index ${fmtZahl(p.index, 1)} = ${eur(p.betrag)}/Jahr` })) }));
+      const vpi = (pi.vpi || []);
+      const start = Math.min(...reihen.flatMap((r) => r.punkte.map((p) => new Date(p.datum).getTime())));
+      const vpiAb = vpi.filter((p) => new Date(p.datum).getTime() >= start - 365 * 86400000);
+      const basis = vpiAb.length ? vpiAb[0].index : 100;
+      const referenz = { name: "Inflation (VPI)", punkte: vpiAb.map((p) => ({ datum: p.datum, wert: (p.index / basis) * 100 })) };
+      teile.push(`<section><h3>Preisentwicklung (erster bekannter Beitrag = 100)</h3><div class="unter">Gestrichelt: Verbraucherpreisindex auf denselben Start bezogen. Vorgänger-Verträge sind einbezogen.</div>
+        ${this._linien({ reihen, referenz, einheit: "" })}${this._legende([...reihen.map((r) => [r.name, r.farbe]), ["Inflation (VPI)", this._dunkel ? "#9c9c9c" : "#666666"]])}
+        ${this._quellen([pi.vpi_quelle].filter(Boolean))}
+        ${this._tabelle(["Vertrag", "Punkte"], reihen.map((r) => [esc(r.name), r.punkte.map((p) => `${datum(p.datum)}: ${fmtZahl(p.wert, 1)}`).join(" · ")]))}</section>`);
+    }
+    // 5. Sparpotenzial (Wasserfall)
+    const sp = dg.sparpotenzial || [];
+    if (sp.length) {
+      let summe = 0;
+      const W = this._w; const zh = 28; const links = Math.min(220, W * 0.45); const rechts = 70; const iw = W - links - rechts;
+      const gesamt = sp.reduce((a, p) => a + p.ersparnis, 0);
+      let svg = `<svg class="diagramm" width="${W}" height="${(sp.length + 1) * zh + 8}" viewBox="0 0 ${W} ${(sp.length + 1) * zh + 8}">`;
+      sp.forEach((p, i) => {
+        const y = 4 + i * zh; const x0 = links + (summe / gesamt) * iw; const b = Math.max(2, (p.ersparnis / gesamt) * iw);
+        const name = p.titel.length > 34 ? `${p.titel.slice(0, 33)}…` : p.titel;
+        svg += `<text x="${links - 8}" y="${y + 17}" class="achse" text-anchor="end">${esc(name)}</text><rect x="${x0}" y="${y + 4}" width="${b}" height="18" rx="4" fill="${this._katFarbe(p.kategorie)}"/><text x="${x0 + b + 6}" y="${y + 17}" class="wert">${eur0(p.ersparnis)}</text>`;
+        svg += `<rect x="0" y="${y}" width="${W}" height="${zh}" fill="transparent" data-tip="${esc(`<b>${esc(p.titel)}</b><br>${eur(p.ersparnis)} pro Jahr${p.art === "geschaetzt" ? " (geschätzt)" : ""}`)}"/>`;
+        summe += p.ersparnis;
+      });
+      const y = 4 + sp.length * zh;
+      svg += `<text x="${links - 8}" y="${y + 17}" class="achse fett" text-anchor="end">Summe</text><rect x="${links}" y="${y + 4}" width="${iw}" height="18" rx="4" class="summe"/><text x="${links + iw + 6}" y="${y + 17}" class="wert fett">${eur0(gesamt)}</text></svg>`;
+      teile.push(`<section><h3>Sparpotenzial nach Befund</h3><div class="unter">Summe der Einzelschätzungen; überschneiden sich Befunde eines Vertrags, zählt im Gesamtwert höchstens dessen Beitrag (${eur0(d.pruefung.sparpotenzial)}).</div>${svg}</section>`);
+    }
+    // 6. Bewertung
+    const stufen = {};
+    (d.vertraege || []).filter((v) => ["aktiv", "gekuendigt"].includes(v.status)).forEach((v) => {
+      for (const t of (v.bewertung?.teile || [])) {
+        const betrag = t.beitrag ?? ((v.bewertung.teile.length === 1) ? v.jahresbeitrag : 0);
+        stufen[t.stufe] = (stufen[t.stufe] || 0) + (betrag || 0);
+      }
+    });
+    const stufenReihe = [["existenziell", "unverzichtbar"], ["pflicht", "gesetzlich"], ["wichtig", "wichtig"], ["sinnvoll", "sinnvoll"], ["situativ", "je nach Lebenslage"], ["verzichtbar", "eher verzichtbar"]];
+    const zeilenB = stufenReihe.filter(([k]) => stufen[k]).map(([k, t], i) => ({ name: t, wert: stufen[k], farbe: this._farben[i] }));
+    if (zeilenB.length) teile.push(`<section><h3>Beiträge nach Notwendigkeit</h3><div class="unter">Einstufung nach Verbraucherzentrale/Stiftung Warentest – Bausteine einzeln, soweit die Aufteilung bekannt ist.</div>${this._balkenH(zeilenB)}</section>`);
+    // 7. Langzeitverlauf (Monatsstände)
+    const vl = Object.entries(d.verlauf || {});
+    if (vl.length > 1) {
+      const reihe = (feld, farbe, name) => ({ name, farbe, punkte: vl.map(([m, x]) => ({ datum: `${m}-15`, wert: x[feld] || 0, text: eur(x[feld]) })) });
+      teile.push(`<section><h3>Verlauf: Beiträge pro Jahr</h3>${this._linien({ reihen: [reihe("jahresbeitraege", this._farben[0], "Beiträge pro Jahr")], einheit: " €", minY: 0, hoehe: 180 })}</section>`);
+      teile.push(`<section><h3>Verlauf: Vorsorge- und Sparvermögen</h3>${this._linien({ reihen: [reihe("vermoegen", this._farben[5], "Vermögen")], einheit: " €", minY: 0, hoehe: 180 })}</section>`);
+    } else {
+      teile.push(`<section><h3>Langzeitverlauf</h3><div class="leer klein">Die Integration speichert jeden Monat den Stand – ab dem zweiten Monat erscheint hier der Verlauf von Beiträgen und Vermögen.</div></section>`);
+    }
+    // 8. Fristen
+    teile.push(`<section><h3>Fristen der nächsten 12 Monate</h3>${this._zeitleiste(dg.fristen || [])}</section>`);
+    return teile.join("");
+  }
+
+  // ------------------------------------------------------------------ Tab: Fristen
+
+  _tab_fristen() {
+    const f = this._d.diagramme.fristen || [];
+    const zeilen = f.map((x) => {
+      const t = tageBis(x.datum);
+      return `<div class="frist-zeile ${t < 0 ? "vorbei" : ""} ${x.wichtig ? "wichtig" : ""}"><div class="f-datum">${datum(x.datum)}<small>${t < 0 ? "vorbei" : t === 0 ? "heute" : `in ${t} Tagen`}</small></div><div><b>${esc(x.titel)}</b><div class="klein">${esc(x.text || "")}</div>${x.vertrag ? `<a class="klein" data-aktion="zu-vertrag" data-id="${esc(x.vertrag)}">zum Vertrag</a>` : ""}</div></div>`;
+    }).join("");
+    return `<div class="hinweis">Alle Termine stehen auch im Kalender <code>calendar.pebs_versicherungen_fristen</code>. Kündigungsfristen ohne bekannte Hauptfälligkeit sind aus dem Vertragsbeginn abgeleitet – im Vertrag „Angaben korrigieren“ lässt sich das Datum setzen.</div>${this._zeitleiste(f)}<div class="fristen">${zeilen}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Steuern
+
+  _tab_steuern() {
+    const st = this._d.steuern; const fsa = st.freistellung; const va = st.vorsorgeaufwand;
+    const aufgaben = (st.aufgaben || []).map((a) => `<div class="aufgabe"><b>${esc(a.was)}</b>
+      <table class="fakten"><tr><th>Wo</th><td>${esc(a.wo)}</td></tr><tr><th>Wann</th><td>${esc(a.wann)}</td></tr><tr><th>Warum</th><td>${esc(a.warum)}</td></tr>${a.betrag !== null && a.betrag !== undefined ? `<tr><th>Betrag</th><td>${eur(a.betrag)}</td></tr>` : ""}${(a.positionen || []).length ? `<tr><th>Was genau</th><td>${a.positionen.map(esc).join("<br>")}</td></tr>` : ""}</table>
+      ${this._quellen([this._d.quellen?.[a.q]].filter(Boolean))}</div>`).join("");
+    const fsaZeilen = (fsa.eingetragen || []).map((e) => `<tr><td>${esc(e.bank)}</td><td class="zahl">${eur0(e.betrag)}</td><td class="zahl">${e.genutzt !== null && e.genutzt !== undefined ? eur(e.genutzt) : "–"}</td><td>${esc(e.fuer || "")}</td><td><button class="knopf flach" data-aktion="fsa-loeschen" data-bank="${esc(e.bank)}">entfernen</button></td></tr>`).join("");
+    const plan = (fsa.plan || []).map((p) => `<tr><td>${esc(p.bank)}</td><td class="zahl">${p.erwartet_eur ? eur(p.erwartet_eur) : "–"}</td><td class="zahl">${p.vorschlag_eur !== null && p.vorschlag_eur !== undefined ? eur0(p.vorschlag_eur) : "?"}</td><td>${esc(p.grund)}</td></tr>`).join("");
+    const vaZeilen = (va.positionen || []).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.abziehbar)}</td><td class="zahl">${p.betrag !== null && p.betrag !== undefined ? eur(p.betrag) : p.gesamt ? `<small>Anteil von ${eur(p.gesamt)}</small>` : "–"}</td><td><small>${esc(p.wo)}<br>${esc(p.warum)}</small></td></tr>`).join("");
+    const banken = [...new Set([...(fsa.eingetragen || []).map((e) => e.bank), ...(fsa.plan || []).map((p) => p.bank)])];
+    return `<div class="hinweis">${esc(st.hinweis)}</div>
+      <h3>Freistellungsaufträge ${st.jahr}</h3>
+      <div class="kacheln">${this._kachel("Sparer-Pauschbetrag", eur0(fsa.grenze), st.veranlagung === "zusammen" ? "Zusammenveranlagung" : "Einzelveranlagung", "mdi:cash-check")}${this._kachel("Eingetragen", eur0(fsa.summe), `${fsa.eingetragen.length} Bank(en)`, "mdi:bank-check")}${this._kachel("Noch frei", eur0(fsa.frei), "nicht verteilt", "mdi:cash-plus")}</div>
+      ${fsaZeilen ? `<table class="liste-tab"><thead><tr><th>Bank</th><th>Auftrag</th><th>genutzt ${st.jahr}</th><th>für</th><th></th></tr></thead><tbody>${fsaZeilen}</tbody></table>` : ""}
+      <form data-form="fsa" class="formular reihe"><label>Bank<input name="bank" list="banken" placeholder="z. B. Hausbank"></label><label>Betrag (€)<input name="betrag" inputmode="decimal"></label><label>für<input name="fuer" value="gemeinsam"></label><button class="knopf" type="submit">Eintragen</button></form>
+      <datalist id="banken">${banken.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
+      ${plan ? `<h4>Vorschlag zur Verteilung</h4><table class="liste-tab"><thead><tr><th>Bank</th><th>erwartete Erträge</th><th>Vorschlag</th><th>Grund</th></tr></thead><tbody>${plan}</tbody></table><div class="klein">Noch nicht verplant: ${eur0(fsa.rest_ungeplant)} – am besten dort, wo die meisten Zinsen/Dividenden anfallen (Tagesgeld, Depot). Konten mit Guthaben und Zins legst du unter „Verträge“ an (Art Tages-/Festgeld oder Depot).</div>` : ""}
+      <ul class="klein">${(fsa.hinweise || []).map((h) => `<li>${esc(h)}</li>`).join("")}</ul>${this._quellen([this._d.quellen?.fsa].filter(Boolean))}
+      <details><summary>Kapitalerträge eintragen (aus der Jahressteuerbescheinigung)</summary><form data-form="ertrag" class="formular reihe"><label>Bank<input name="bank" list="banken"></label><label>Jahr<input name="jahr" inputmode="numeric" value="${st.jahr}"></label><label>Erträge (€)<input name="betrag" inputmode="decimal"></label><button class="knopf" type="submit">Speichern</button></form></details>
+      <h3>Was gehört in die Steuererklärung – wo, wann, warum</h3>${aufgaben}
+      <h3>Versicherungsbeiträge: absetzbar?</h3><div class="unter">${esc(va.hinweis)}</div>
+      <table class="liste-tab"><thead><tr><th>Vertrag</th><th>absetzbar</th><th>Betrag</th><th>Wo / warum</th></tr></thead><tbody>${vaZeilen}</tbody></table>
+      <h3>Steuer-Fristen</h3><ul class="klein">${(st.fristen || []).map((f) => `<li>${datum(f.datum)} – ${esc(f.titel)}${tageBis(f.datum) < 0 ? " <small>(vorbei)</small>" : ""}</li>`).join("")}</ul>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Vermögen & Krypto
+
+  _tab_vermoegen() {
+    const d = this._d; const vm = d.diagramme.vermoegen; const kr = d.krypto;
+    const zeilen = (vm.posten || []).map((p, i) => ({ name: p.name, wert: p.netto, zusatz: p.darlehen || 0, farbe: this._katFarbe(p.kategorie || "vorsorge"), tip: `<b>${esc(p.name)}</b><br>${esc(p.art)}: ${eur(p.wert)}${p.darlehen ? `<br>abzüglich Policendarlehen ${eur(p.darlehen)}` : ""}<br>${p.stand ? `Stand ${datum(p.stand)}` : "aktuell"}`, i }));
+    let s = `<h3>Vorsorge- und Sparvermögen: ${eur0(vm.summe)}</h3><div class="unter">Rückkaufswerte und Guthaben laut letztem Dokument (Stand in der Tabelle), Krypto zum aktuellen Kurs. Policendarlehen sind abgezogen (heller Teil).</div>
+      ${zeilen.length ? this._balkenH(zeilen, { breiteName: 200 }) : '<div class="leer klein">Noch keine Werte gefunden.</div>'}
+      ${this._tabelle(["Vertrag", "Art", "Wert", "Darlehen", "netto", "Stand"], (vm.posten || []).map((p) => [esc(p.name), esc(p.art), eur(p.wert), p.darlehen ? eur(p.darlehen) : "–", eur(p.netto), p.stand ? datum(p.stand) : "aktuell"]))}`;
+    const verlaeufe = (vm.posten || []).filter((p) => (p.verlauf || []).length > 1);
+    if (verlaeufe.length) s += `<h4>Entwicklung der Werte</h4>${this._linien({ reihen: verlaeufe.slice(0, 6).map((p, i) => ({ name: p.name, farbe: this._farben[i], punkte: p.verlauf.map(([dt, w]) => ({ datum: dt, wert: w, text: eur(w) })) })), einheit: " €", minY: 0, hoehe: 200 })}${this._legende(verlaeufe.slice(0, 6).map((p, i) => [p.name, this._farben[i]]))}`;
+    if (kr) s += this._krypto(kr);
+    return s;
+  }
+
+  _krypto(kr) {
+    const W = this._w; const posten = (kr.posten || []).filter((p) => p.menge > 0);
+    const lage = kr.steuer_verkauf_heute || {};
+    let s = `<h3>${esc(kr.waehrung)} bei Coinbase</h3>
+      <div class="kacheln">${this._kachel("Bestand", `${fmtZahl(kr.bestand, 8)} ${esc(kr.waehrung)}`, kr.kurs_eur ? `Kurs ${eur0(kr.kurs_eur)}` : "", "mdi:bitcoin")}
+      ${this._kachel("Wert", eur(kr.wert_eur), `investiert ${eur(kr.kosten_bestand_eur)}`, "mdi:cash")}
+      ${this._kachel("Gewinn/Verlust", `${kr.gewinn_eur >= 0 ? "+" : ""}${eur(kr.gewinn_eur)}`, `${fmtZahl(kr.gewinn_prozent ?? 0, 1)} %`, "mdi:chart-line")}
+      ${this._kachel("Gebühren bisher", eur(kr.gebuehren_eur), `${fmtZahl(kr.gebuehren_prozent ?? 0, 2)} % der Käufe`, "mdi:cash-minus")}
+      ${this._kachel("Steuerfrei verkaufbar", `${fmtZahl(kr.steuerfrei_menge, 8)} ${esc(kr.waehrung)}`, kr.naechste_steuerfrei ? `nächster Posten ab ${datum(kr.naechste_steuerfrei.datum)}` : "", "mdi:calendar-check")}</div>
+      <div class="hinweis">${esc(lage.text || "")}</div>`;
+    if (posten.length) {
+      const labels = posten.map((p) => datum(p.datum).slice(0, 6) + p.datum.slice(2, 4));
+      // Kaufpreis und heutiger Wert nebeneinander (zwei schmale Säulen je Posten)
+      const H = 220; const links = 56; const rechts = 8; const oben = 18; const unten = 26; const ih = H - oben - unten; const iw = W - links - rechts;
+      const max = Math.max(...posten.map((p) => Math.max(p.kosten_rest_eur || 0, p.wert_eur || 0)), 1);
+      const ax = this._achse(max); const band = iw / posten.length; const bw = Math.min(12, band * 0.32);
+      const y = (v) => oben + ih - (v / ax.max) * ih;
+      let svg = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+      for (const t of ax.schritte) svg += `<line x1="${links}" x2="${W - rechts}" y1="${y(t)}" y2="${y(t)}" class="gitter"/><text x="${links - 6}" y="${y(t) + 4}" class="achse" text-anchor="end">${eur0(t)}</text>`;
+      posten.forEach((p, i) => {
+        const x = links + band * i + band / 2;
+        const farbeWert = p.steuerfrei ? this._farben[5] : this._farben[1];
+        svg += `<rect x="${x - bw - 1}" y="${y(p.kosten_rest_eur || 0)}" width="${bw}" height="${ih + oben - y(p.kosten_rest_eur || 0)}" rx="3" fill="${this._farben[0]}"/>`;
+        svg += `<rect x="${x + 1}" y="${y(p.wert_eur || 0)}" width="${bw}" height="${ih + oben - y(p.wert_eur || 0)}" rx="3" fill="${farbeWert}"/>`;
+        if (i % Math.ceil(posten.length / Math.max(1, Math.floor(iw / 52))) === 0) svg += `<text x="${x}" y="${H - 8}" class="achse" text-anchor="middle">${esc(labels[i])}</text>`;
+        svg += `<rect x="${links + band * i}" y="${oben}" width="${band}" height="${ih}" fill="transparent" data-tip="${esc(`<b>Kauf ${datum(p.datum)}</b>${p.art !== "kauf" ? ` (${esc(p.art)})` : ""}<br>${fmtZahl(p.menge, 8)} ${esc(kr.waehrung)}<br>bezahlt: ${eur(p.kosten_rest_eur)}${p.gebuehr_eur ? ` (Gebühr ${eur(p.gebuehr_eur)})` : ""}<br>heute: ${eur(p.wert_eur)} (${p.gewinn_eur >= 0 ? "+" : ""}${eur(p.gewinn_eur)})<br>${p.steuerfrei ? "steuerfrei verkaufbar" : `steuerfrei ab ${datum(p.steuerfrei_ab)} (in ${p.tage_bis_steuerfrei} Tagen)`}`)}"/>`;
+      });
+      svg += `<line x1="${links}" x2="${W - rechts}" y1="${y(0)}" y2="${y(0)}" class="basis"/></svg>`;
+      s += `<h4>Kaufposten: bezahlt und heutiger Wert</h4>${svg}${this._legende([["bezahlt", this._farben[0]], ["Wert, noch in der Haltefrist", this._farben[1]], ["Wert, steuerfrei", this._farben[5]]])}
+        ${this._tabelle(["Kauf", "Menge", "bezahlt", "Gebühr", "heute", "steuerfrei ab", "Quelle", ""], posten.map((p) => [datum(p.datum), fmtZahl(p.menge, 8), eur(p.kosten_rest_eur), eur(p.gebuehr_eur), eur(p.wert_eur), p.steuerfrei ? "jetzt" : datum(p.steuerfrei_ab), esc(p.quelle || ""), p.quelle === "hand" ? `<button class="knopf flach" data-aktion="kauf-loeschen" data-ref="${esc(p.referenz)}">löschen</button>` : ""]))}`;
+    }
+    const gv = kr.gebuehren_vergleich;
+    if (gv) s += `<h4>Gebühren im Vergleich (pro Jahr bei ${eur0(gv.jahresbetrag_eur)})</h4>${this._balkenH([{ name: `bisher (${fmtZahl(gv.satz_aktuell, 2)} %)`, wert: gv.kosten_aktuell_eur, farbe: this._farben[1] }, { name: `Orderbuch (${fmtZahl(gv.satz_vergleich, 2)} %)`, wert: gv.kosten_vergleich_eur, farbe: this._farben[0] }], { kurz: (v) => eur(v), breiteName: 170 })}<div class="klein">Unterschied: etwa ${eur(gv.ersparnis_eur)} im Jahr.</div>${this._quellen([this._d.quellen?.coinbase_adv, this._d.quellen?.krypto_kosten].filter(Boolean))}`;
+    s += `<h4>Tipps: günstig und sicher kaufen, steuerlich richtig</h4><ul class="tipps">${(this._d.krypto_tipps || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${this._quellen([this._d.quellen?.krypto_steuer, this._d.quellen?.krypto_verlust].filter(Boolean))}`;
+    s += `<details><summary>Krypto-Posten von Hand eintragen</summary><form data-form="kauf" class="formular reihe"><label>Datum<input name="datum" type="date"></label><label>Menge<input name="menge" inputmode="decimal"></label><label>Art<select name="art"><option value="kauf">Kauf</option><option value="verkauf">Verkauf</option><option value="reward">Belohnung</option><option value="staking">Staking</option></select></label><label>Gesamt (€)<input name="gesamt_eur" inputmode="decimal"></label><label>Gebühr (€)<input name="gebuehr_eur" inputmode="decimal"></label><label>Wert bei Belohnung (€)<input name="wert_eur" inputmode="decimal"></label><input type="hidden" name="waehrung" value="${esc(kr.waehrung || "BTC")}"><button class="knopf" type="submit">Speichern</button></form><div class="klein">Käufe mit Kaufbestätigung per Mail kommen automatisch dazu.</div></details>`;
+    return s;
+  }
+
+  // ------------------------------------------------------------------ Tab: Dokumente
+
+  _tab_dokumente() {
+    const d = this._d; const zuordnung = d.eingaben?.zuordnung || {};
+    const optionen = (d.vertraege || []).filter((v) => v.quelle !== "krypto").map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.nummer ? ` (${esc(v.nummer)})` : ""}</option>`).join("");
+    const zeilen = (d.dokumente || []).map((dk) => {
+      const namen = (dk.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
+      const gewaehlt = zuordnung[dk.schluessel] || "";
+      return `<div class="dok ${dk.ignoriert ? "ignoriert" : ""}"><div><b>${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)}</b>
+        <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}` : dk.ignoriert ? " · ignoriert" : " · <i>keinem Vertrag zugeordnet</i>"}</div></div>
+        <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${optionen.replace(`value="${esc(gewaehlt)}"`, `value="${esc(gewaehlt)}" selected`)}</select><button class="knopf flach" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}">übernehmen</button></div></div>`;
+    }).join("");
+    const q = d.status?.quellen || {};
+    const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
+    return `<ul class="klein">${quellen}</ul><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet. Falsch zugeordnet? Hier einem Vertrag zuordnen oder ignorieren.</div><div class="dokumente">${zeilen}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Wissen
+
+  _tab_wissen() {
+    const d = this._d;
+    const karten = (d.anlage_wissen || []).map((w) => `<div class="wissen"><b>${esc(w.titel)}</b><div class="klein">Risiko: ${esc(w.risiko)} · verfügbar: ${esc(w.verfuegbar)}</div><p>${esc(w.text)}</p>${this._quellen([d.quellen?.[w.q]].filter(Boolean))}</div>`).join("");
+    const quellen = Object.values(d.quellen || {}).filter(Boolean).map((q) => `<li>${q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.name)}</a>` : esc(q.name)}</li>`).join("");
+    return `<div class="hinweis">Sachliche Einordnung von Anlageformen – keine Empfehlung, welche Anlage zu euch passt. Das hängt von Zielen, Zeitraum und Risikobereitschaft ab; dafür ist eine unabhängige Beratung (z. B. Verbraucherzentrale, Honorarberater) der richtige Weg.</div>
+      <div class="wissen-liste">${karten}</div><h3>Alle Quellen (Stand ${esc(d.stand_wissen || "")})</h3><ul class="klein">${quellen}</ul>`;
+  }
+
+  // ------------------------------------------------------------------ Drucken
+
+  _drucken() {
+    const d = this._d; if (!d) return;
+    const zeilen = (d.vertraege || []).filter((v) => !["beendet"].includes(v.status)).map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.versicherer || "")}</td><td>${esc(v.nummer || "")}</td><td>${esc((v.personen_namen || []).join(", "))}</td><td>${esc(STATUS_TEXT[v.status] || v.status)}</td><td style="text-align:right">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? eur(v.jahresbeitrag) : "–"}</td><td>${v.kuendigen_bis ? datum(v.kuendigen_bis) : ""}</td></tr>`).join("");
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Versicherungen und Verträge</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}h1{font-size:18px}</style></head><body><h1>Versicherungen und Verträge – Stand ${datum(d.stand)}</h1><table><thead><tr><th>Vertrag</th><th>Versicherer</th><th>Nummer</th><th>Personen</th><th>Status</th><th>Beitrag/Jahr</th><th>kündigen bis</th></tr></thead><tbody>${zeilen}</tbody></table><p>Summe: ${eur(d.diagramme.summen.jahresbeitraege)} pro Jahr</p></body></html>`);
+    w.document.close();
+    w.focus();
+    w.print();
+  }
+
+  // ------------------------------------------------------------------ Stil
+
+  _css() {
+    const dunkel = this._dunkel;
+    return `
+      :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
+        --gitter: ${dunkel ? "#303030" : "#e7e7e7"}; --basis: ${dunkel ? "#474747" : "#c2c2c2"}; --flaeche: var(--card-background-color, ${dunkel ? "#191919" : "#ffffff"});
+        --rand: ${dunkel ? "rgba(255,255,255,.10)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); }
+      ha-card { padding: 12px 16px 8px; position: relative; color: var(--ink); }
+      .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+      .titel { font-size: 20px; font-weight: 600; }
+      .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 8px; }
+      .warn { color: ${STATUS_FARBE.hoch}; }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      .knopf { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+      .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
+      .knopf ha-icon { --mdc-icon-size: 18px; }
+      .knopf.dreht ha-icon { animation: drehen 1s linear infinite; } @keyframes drehen { to { transform: rotate(360deg); } }
+      .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0 8px; border-bottom: 1px solid var(--rand); scrollbar-width: thin; }
+      .tab { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--ink2); padding: 6px 10px; border-radius: 16px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 13px; }
+      .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; }
+      .tab ha-icon { --mdc-icon-size: 18px; }
+      .inhalt { padding-top: 8px; }
+      .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+      .fuss { color: var(--ink2); font-size: 11px; padding-top: 10px; text-align: center; }
+      h3 { font-size: 15px; margin: 18px 0 6px; } h4 { font-size: 13px; margin: 14px 0 4px; }
+      .leer { padding: 24px; text-align: center; color: var(--ink2); } .leer.klein { padding: 8px; font-size: 13px; }
+      .klein, small { font-size: 12px; color: var(--ink2); }
+      .kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+      .kachel { border: 1px solid var(--rand); border-radius: 12px; padding: 10px; position: relative; }
+      .kachel ha-icon { position: absolute; right: 8px; top: 8px; color: var(--ink2); --mdc-icon-size: 18px; }
+      .k-titel { font-size: 12px; color: var(--ink2); padding-right: 22px; } .k-wert { font-size: 20px; font-weight: 600; margin: 2px 0; } .k-unter { font-size: 11px; color: var(--ink2); }
+      .diagramm { display: block; max-width: 100%; overflow: visible; }
+      .diagramm text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .gitter { stroke: var(--gitter); stroke-width: 1; } .basis { stroke: var(--basis); stroke-width: 1; }
+      .achse { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; } .wert { fill: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; }
+      .fett { font-weight: 600; } .summe { fill: var(--ink2); opacity: .35; }
+      .referenz { fill: none; stroke: var(--ink2); stroke-width: 2; stroke-dasharray: 5 4; }
+      .ring { stroke: var(--flaeche); stroke-width: 2; }
+      .legende { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 6px 0; color: var(--ink2); }
+      .legende i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+      .tooltip { position: absolute; z-index: 5; max-width: 240px; background: var(--flaeche); color: var(--ink); border: 1px solid var(--rand); border-radius: 8px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18); pointer-events: none; }
+      .tooltip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+      section { margin-bottom: 10px; }
+      details.tabelle summary, details summary { cursor: pointer; color: var(--akzent); font-size: 12px; margin: 4px 0; }
+      table { border-collapse: collapse; width: 100%; font-size: 12px; } th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; }
+      td.zahl { text-align: right; font-variant-numeric: tabular-nums; }
+      .fakten th { color: var(--ink2); font-weight: 400; width: 34%; }
+      .schwere { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--f); border: 1px solid var(--f); border-radius: 10px; padding: 0 6px 0 3px; white-space: nowrap; }
+      .schwere ha-icon { --mdc-icon-size: 14px; }
+      .chip { font-size: 11px; border-radius: 10px; padding: 0 6px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; }
+      .st-aktiv { color: ${STATUS_FARBE.gut}; border-color: ${STATUS_FARBE.gut}; } .st-unklar, .st-unbestaetigt { color: ${STATUS_FARBE.mittel}; border-color: ${STATUS_FARBE.mittel}; }
+      .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+      .befund.erledigt { opacity: .65; } .befund.kurz { display: flex; gap: 8px; align-items: center; padding: 6px 10px; }
+      .b-kopf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .befund p { margin: 6px 0; font-size: 13px; }
+      .b-zahlen { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; margin-top: 4px; }
+      .spar { color: ${dunkel ? "#53c556" : "#006c10"}; font-weight: 600; } .rauf { color: ${STATUS_FARBE.hoch}; } .runter { color: ${dunkel ? "#53c556" : "#006c10"}; } .frist { color: var(--akzent); } .seit { color: var(--ink2); }
+      .tipp { color: var(--ink); } .tipp ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      .quellen { font-size: 11px; color: var(--ink2); margin: 4px 0; } .quellen a, a { color: var(--akzent); cursor: pointer; text-decoration: none; }
+      .antwort { font-size: 12px; color: var(--ink2); margin: 4px 0; } .antwort ha-icon { --mdc-icon-size: 14px; }
+      .knoepfe.klein .knopf { font-size: 12px; padding: 3px 9px; }
+      details.notiz { display: inline-block; } details.notiz textarea { width: 100%; min-width: 220px; }
+      .filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+      select, input, textarea { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--rand); border-radius: 6px; background: var(--flaeche); color: var(--ink); box-sizing: border-box; }
+      .anzahl { font-size: 12px; color: var(--ink2); margin-left: auto; }
+      .vertrag { border: 1px solid var(--rand); border-radius: 12px; margin: 6px 0; }
+      .v-kopf { display: flex; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
+      .kat { width: 6px; align-self: stretch; border-radius: 3px; flex: none; }
+      .v-name { flex: 1; min-width: 0; } .v-name b { display: block; } .v-unter { font-size: 12px; color: var(--ink2); }
+      .v-rechts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
+      .v-betrag { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 90px; }
+      .v-detail { padding: 0 10px 10px 26px; }
+      ul.klein { padding-left: 18px; margin: 4px 0; } ul.tipps li { margin: 4px 0; font-size: 13px; }
+      .formular { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 10px; margin: 8px 0; font-size: 12px; }
+      .formular label { display: flex; flex-direction: column; gap: 2px; color: var(--ink2); } .formular label.zeile { flex-direction: row; align-items: center; gap: 6px; }
+      .formular .knoepfe, .formular small, .formular textarea { grid-column: 1 / -1; } .formular.reihe { align-items: end; }
+      .personen { display: flex; flex-wrap: wrap; gap: 4px 12px; grid-column: 1 / -1; font-size: 13px; } .personen label { flex-direction: row; gap: 4px; align-items: center; color: var(--ink); }
+      .hinweis { font-size: 12px; color: var(--ink2); background: color-mix(in srgb, var(--ink2) 8%, transparent); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+      .aufgabe, .wissen { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+      .wissen p { font-size: 13px; margin: 4px 0; }
+      .liste-tab { margin: 6px 0; }
+      .frist-zeile { display: flex; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--rand); } .frist-zeile.vorbei { opacity: .55; }
+      .frist-zeile.wichtig .f-datum { color: var(--akzent); font-weight: 600; }
+      .f-datum { min-width: 86px; font-variant-numeric: tabular-nums; } .f-datum small { display: block; }
+      .dok { display: flex; justify-content: space-between; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--rand); flex-wrap: wrap; } .dok.ignoriert { opacity: .55; }
+      .dok-zuordnen { display: flex; gap: 6px; align-items: center; } .dok-zuordnen select { max-width: 240px; }
+      details.neu, details.bearbeiten { margin: 10px 0; }
+      @media print { .tabs, .knoepfe, details.bearbeiten, form { display: none; } }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-versicherungen-karte")) {
+  customElements.define("pebs-versicherungen-karte", PebsVersicherungenKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-versicherungen-karte", name: "peBs Versicherungen & Verträge", description: "Verträge, Prüfung, Diagramme, Fristen, Steuern, Vermögen und Krypto", preview: false });
+  console.info(`%c peBs Versicherungen & Verträge %c ${VERSION} `, "background:#257de0;color:#fff;border-radius:3px 0 0 3px", "background:#191919;color:#fff;border-radius:0 3px 3px 0");
+}

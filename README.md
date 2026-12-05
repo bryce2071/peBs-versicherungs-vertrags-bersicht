@@ -1,0 +1,94 @@
+# peBs Versicherungen & Verträge
+
+Übersicht über **Versicherungen, Vorsorge- und Sparverträge** in Home Assistant – automatisch aus den Dokumenten
+in **Paperless-ngx** und **Synology Drive**, dazu Bitcoin & Co. aus der **Coinbase-Integration** und den
+Kaufbestätigungen per Mail. Jeder Vertrag bekommt Beitrag, Preisverlauf, Personen, Werte und Fristen; eine
+**Prüfung** meldet, was doppelt, verzichtbar, auffällig teuer oder deutlich teurer geworden ist, wo etwas fehlt und
+was in die **Steuererklärung** gehört – jeweils mit Quelle und geschätzter Ersparnis. Dazu ein großer
+**Diagrammbereich**.
+
+*English: An overview of insurance policies, pension and savings contracts for Home Assistant, built automatically
+from documents in Paperless-ngx and Synology Drive (WebDAV), plus crypto holdings from the Coinbase integration and
+purchase confirmations by mail. Each contract gets premium, price history, persons, values and deadlines; a rule-based
+check reports duplicates, dispensable or expensive covers, price jumps, gaps and tax items – each with a source and an
+estimated saving. German user interface. Not financial, tax or insurance advice.*
+
+> Sachliche Übersicht mit Quellen – **keine Versicherungs-, Anlage- oder Steuerberatung**. Richtwerte und
+> Steuerwerte stehen mit Stand und Quelle in `wissen.py`.
+
+## Funktionen
+
+- **Dokumente lesen:** Volltextsuche in Paperless-ngx (Zugang aus der vorhandenen Integration), optional PDFs aus
+  Ordnern in Synology Drive (über die WebDAV-Integration). Erkannt werden Versicherer, Vertragsnummer, Sparte(n),
+  Beitrag und Zahlweise (auch je Baustein, z. B. Wohngebäude/Hausrat/Glas/Haftpflicht), gültig ab, Beginn, Ablauf,
+  Hauptfälligkeit, Kündigung, beitragsfrei, Kennzeichen, versicherte Personen, Selbstbeteiligung, Wohnfläche,
+  Rückkaufswerte, Ablaufleistungen, Fonds, Policendarlehen, Bausparguthaben, Renteninformation der DRV.
+  Übersichten wie „My AXA Versicherungsübersicht“ werden mit allen Verträgen gelesen; mehrere Verträge in einem
+  Scan werden an den Vertragsnummern getrennt, Lesefehler der Texterkennung zusammengelegt.
+- **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
+  Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
+  (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
+- **Prüfung (Befunde):** zwei Kfz-Verträge für ein Fahrzeug, doppelt versicherte Sparten, verzichtbare Bausteine
+  (z. B. Glas), Beitrag über Richtwerten (Stiftung Warentest, Finanztip …), Preissprünge im Vergleich zu
+  Anpassungsfaktor, Kfz-Index und Inflation, Sonderkündigungsrecht mit Frist, Ratenzuschlag bei unterjähriger
+  Zahlung, Wohnfläche im Vertrag zu klein, Elementarschutz, fehlende Haftpflicht/BU/Risikoleben, Unfall mit
+  Beitragsrückgewähr (garantierte Leistung gegen Einzahlungen), Fondspolicen (Kosten, Policendarlehen), Bausparen,
+  Betriebsrente (Arbeitgeberzuschuss), Krypto-Gebühren. Jeder Befund lässt sich beantworten („ist so gewollt“,
+  „habe ich geändert“, Notiz) und bleibt im Verlauf.
+- **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
+  Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen, **Freistellungsaufträge** mit Überwachung und
+  Vorschlag zur Verteilung des Sparer-Pauschbetrags.
+- **Krypto:** jede Kaufrate einzeln mit Haltefrist (steuerfrei nach einem Jahr), Wert, Gewinn/Verlust, Gebühren und
+  Vergleich mit dem Orderbuch, Verkäufe nach FIFO mit Freigrenze, Belohnungen. Käufe kommen aus den
+  Kaufbestätigungen von Coinbase per Mail (IMAP, nur lesend) oder von Hand.
+- **Diagramme:** Beiträge je Jahr und Kategorie, Abbuchungen der nächsten 12 Monate, Beiträge je Person,
+  Preisentwicklung als Index gegen den Verbraucherpreisindex, Sparpotenzial als Wasserfall, Beiträge nach
+  Notwendigkeit, Vermögen (Rückkaufswerte, Guthaben, Krypto) mit Entwicklung, Krypto-Kaufposten, Fristen-Zeitleiste,
+  Langzeitverlauf (monatlich gespeichert). Jedes Diagramm mit Tooltip und Tabellenansicht, hell und dunkel.
+- **Fristen:** Kündigungsfristen zur Hauptfälligkeit, Sonderkündigung, neue Beiträge, Abläufe, Steuertermine,
+  steuerfreie Krypto-Posten – auch als Kalender `calendar.pebs_versicherungen_fristen`.
+
+## Installation
+
+1. Im Home-Assistant-Marketplace (HACS) dieses Repository als benutzerdefiniertes Repository (Integration) hinzufügen
+   und herunterladen, Home Assistant neu starten.
+2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Versicherungen & Verträge**.
+3. Schritte: Haushalt (Personen, Verdiener, Kinder, Veranlagung, Wohnfläche, Wohneigentum) → Quellen (Paperless-ngx,
+   Synology Drive/WebDAV mit Ordnern, IMAP-Postfach) → Krypto (Bestand, Kurs, Umrechnung in Euro).
+4. Karte auf einem Dashboard: `type: custom:pebs-versicherungen-karte` (wird automatisch geladen, keine Ressource
+   nötig).
+
+Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B. Synology Drive), **IMAP**,
+**Coinbase**. Es werden nur deren Zugänge genutzt; die Integration speichert keine Zugangsdaten und verändert nichts
+(Mails werden mit `BODY.PEEK` und schreibgeschützt gelesen).
+
+## Entitäten
+
+| Entität | Inhalt |
+|---|---|
+| `sensor.pebs_versicherungen_jahresbeitraege` | Beiträge pro Jahr (Attribute: monatlich, je Kategorie, je Person) |
+| `sensor.pebs_versicherungen_sparpotenzial` | geschätztes Sparpotenzial pro Jahr |
+| `sensor.pebs_versicherungen_offene_befunde` | Zahl der offenen Befunde (wichtig/prüfen/Hinweis) |
+| `sensor.pebs_versicherungen_naechste_frist` | nächste wichtige Frist |
+| `sensor.pebs_versicherungen_vorsorgevermoegen` | Rückkaufswerte, Guthaben, Krypto |
+| `sensor.pebs_versicherungen_krypto_wert` | Krypto-Wert in Euro (Attribute: Bestand, Gewinn, Gebühren, Haltefrist) |
+| `sensor.pebs_versicherungen_freistellung_frei` | noch nicht verteilter Sparer-Pauschbetrag |
+| `sensor.pebs_versicherungen_status` | Status der Quellen und letzter Lauf |
+| `button.pebs_versicherungen_aktualisieren` | Dokumente jetzt neu holen |
+| `calendar.pebs_versicherungen_fristen` | alle Fristen als Kalender |
+
+## Dienste
+
+`aktualisieren`, `daten` (komplettes Ergebnis als Antwort), `vertrag_speichern` (eigene Angaben: Personen, Status,
+Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_anlegen` (z. B. Tagesgeld, Depot,
+Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
+`freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (Text testweise auslesen).
+
+## Datenschutz
+
+Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
+die Dokumenttexte. Das Repository enthält nur erfundene Beispieldaten.
+
+## Lizenz
+
+MIT

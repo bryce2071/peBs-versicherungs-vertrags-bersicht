@@ -1,0 +1,301 @@
+aktualisieren:
+
+daten:
+
+vertrag_speichern:
+  fields:
+    vertrag_id:
+      required: true
+      example: v_1a2b3c4d5e
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    personen:
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    status:
+      selector:
+        select:
+          translation_key: status
+          options:
+            - aktiv
+            - beitragsfrei
+            - gekuendigt
+            - beendet
+            - unklar
+    beitrag:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    zahlweise:
+      selector:
+        select:
+          options:
+            - monatlich
+            - vierteljährlich
+            - halbjährlich
+            - jährlich
+            - einmalig
+    sparten:
+      selector:
+        object:
+    teile:
+      selector:
+        object:
+    hauptfaelligkeit:
+      example: "01-01"
+      selector:
+        text:
+    kuendigung_monate:
+      selector:
+        number:
+          min: 0
+          max: 24
+          step: 1
+          mode: box
+    beginn:
+      selector:
+        date:
+    ablauf:
+      selector:
+        date:
+    ende:
+      selector:
+        date:
+    notiz:
+      selector:
+        text:
+          multiline: true
+    werte:
+      selector:
+        object:
+    ausgeblendet:
+      selector:
+        boolean:
+
+vertrag_anlegen:
+  fields:
+    name:
+      required: true
+      example: Tagesgeld
+      selector:
+        text:
+    versicherer:
+      selector:
+        text:
+    bank:
+      selector:
+        text:
+    sparten:
+      example: '["tagesgeld"]'
+      selector:
+        object:
+    beitrag:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    zahlweise:
+      selector:
+        select:
+          options:
+            - monatlich
+            - vierteljährlich
+            - halbjährlich
+            - jährlich
+            - einmalig
+    personen:
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    guthaben:
+      selector:
+        number:
+          min: 0
+          max: 100000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    zins:
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 0.01
+          mode: box
+          unit_of_measurement: "%"
+    beginn:
+      selector:
+        date:
+    notiz:
+      selector:
+        text:
+          multiline: true
+
+vertrag_loeschen:
+  fields:
+    vertrag_id:
+      required: true
+      selector:
+        text:
+
+dokument_zuordnen:
+  fields:
+    dokument:
+      required: true
+      example: "paperless:453"
+      selector:
+        text:
+    vertrag_id:
+      example: v_1a2b3c4d5e
+      selector:
+        text:
+
+befund_beantworten:
+  fields:
+    befund_id:
+      required: true
+      selector:
+        text:
+    antwort:
+      required: true
+      selector:
+        select:
+          translation_key: antwort
+          options:
+            - gewollt
+            - geaendert
+            - notiz
+            - zuruecksetzen
+    notiz:
+      selector:
+        text:
+          multiline: true
+
+freistellung_speichern:
+  fields:
+    bank:
+      required: true
+      example: Musterbank
+      selector:
+        text:
+    betrag:
+      selector:
+        number:
+          min: 0
+          max: 2000
+          step: 1
+          mode: box
+          unit_of_measurement: "€"
+    seit:
+      selector:
+        date:
+    fuer:
+      selector:
+        text:
+    loeschen:
+      selector:
+        boolean:
+
+ertrag_speichern:
+  fields:
+    bank:
+      required: true
+      selector:
+        text:
+    jahr:
+      required: true
+      selector:
+        number:
+          min: 2000
+          max: 2100
+          step: 1
+          mode: box
+    betrag:
+      selector:
+        number:
+          min: -1000000
+          max: 1000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+
+krypto_kauf_speichern:
+  fields:
+    datum:
+      selector:
+        date:
+    menge:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.00000001
+          mode: box
+    gesamt_eur:
+      selector:
+        number:
+          min: 0
+          max: 100000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    gebuehr_eur:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    wert_eur:
+      selector:
+        number:
+          min: 0
+          max: 100000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    waehrung:
+      default: BTC
+      selector:
+        text:
+    art:
+      default: kauf
+      selector:
+        select:
+          translation_key: krypto_art
+          options:
+            - kauf
+            - verkauf
+            - reward
+            - staking
+    referenz:
+      selector:
+        text:
+    loeschen:
+      selector:
+        text:
+
+probelauf:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+          multiline: true
+    titel:
+      selector:
+        text:

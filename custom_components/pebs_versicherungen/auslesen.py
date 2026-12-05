@@ -1,0 +1,861 @@
+"""Belege lesen (ohne Home Assistant): aus dem Text eines Dokuments die Vertragsdaten holen.
+
+Ein Dokument (Paperless, Synology Drive, Mail) kann mehrere Verträge enthalten – eingescannte Briefe liegen oft
+zusammen in einer Datei, und Übersichten (z. B. „My AXA Versicherungsübersicht“) listen alle Verträge eines
+Versicherers. Der Text wird deshalb an jeder Vertragsnummer in Abschnitte geteilt; was in einem Abschnitt steht,
+gehört zu dessen Nummer.
+
+Ergebnis von ``beleg_lesen``: {"art", "datum", "versicherer", "vertraege": [Fakten …], "hinweise": […]}.
+Fakten eines Vertrags: nummer, versicherer, produkt, sparten, teile {sparte: {beitrag, zahlweise}}, beitrag,
+zahlweise, jahresbeitrag, gueltig_ab, beginn, ablauf, hauptfaelligkeit, ende, status, objekt, personen, werte,
+fonds, bausteine, sonderkuendigung, wohnflaeche, sb, summe.
+
+OCR-Fehler sind häufig (Leerzeichen in Zahlen, „l“ statt „1“ …) – die Muster sind deshalb großzügig, und alles,
+was nicht eindeutig ist, bleibt leer statt geraten zu werden.
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+from typing import Any
+
+from . import wissen
+
+# ---------------------------------------------------------------- Grundbausteine
+
+_LEER = re.compile(r"[ \t   ]+")
+
+
+def normalisieren(text: str) -> str:
+    """Einheitliche Leerzeichen, OCR-Zahlen zusammenfügen („1.234, 56“ → „1.234,56“), leere Zeilen weg."""
+    t = str(text or "").replace("\r", "\n")
+    t = _LEER.sub(" ", t)
+    t = re.sub(r"(\d) ?([.,]) (\d{2})(?!\d)", r"\1\2\3", t)  # „1.234, 56“ / „2.000 ,00“
+    t = re.sub(r"(\d)\.(\d{3}) ,(\d{2})", r"\1.\2,\3", t)
+    t = re.sub(r"[ ]*\n[ \n]*", "\n", t)
+    return t.strip()
+
+
+_BETRAG = r"(-?\d{1,3}(?:\.\d{3})+,\d{2}|-?\d{1,7},\d{2})"
+BETRAG_RE = re.compile(r"(?<![\d.,])" + _BETRAG + r"(?![\d])")
+_DATUM = r"(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})"
+DATUM_RE = re.compile(r"(?<![\d.])" + _DATUM + r"(?![\d])")
+
+
+def zahl(text: str | None) -> float | None:
+    """„1.234,56“ → 1234.56 (auch „99,90“, „-12,34“, „50.000.000“)."""
+    if text is None:
+        return None
+    s = str(text).strip().replace(" ", "")
+    m = re.fullmatch(r"(-?)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,3}))?", s)
+    if not m:
+        return None
+    ganz = m.group(2).replace(".", "")
+    teil = m.group(3) or "0"
+    try:
+        wert = float(f"{ganz}.{teil}")
+    except ValueError:
+        return None
+    return -wert if m.group(1) else wert
+
+
+def datum(text: str | None) -> str | None:
+    """„01.08.1998“ / „1.8.98“ → „1998-08-01“ (sonst None)."""
+    m = DATUM_RE.search(str(text or ""))
+    if not m:
+        return None
+    tag, monat, jahr = int(m.group(1)), int(m.group(2)), m.group(3)
+    j = int(jahr) + ((2000 if int(jahr) < 70 else 1900) if len(jahr) == 2 else 0)
+    try:
+        return datetime.date(j, monat, tag).isoformat()
+    except ValueError:
+        return None
+
+
+def _nach(text: str, muster: str, gruppe: str = _BETRAG, flags: int = re.IGNORECASE | re.DOTALL,
+          abstand: int = 80) -> str | None:
+    """Erster Treffer von ``gruppe`` höchstens ``abstand`` Zeichen nach ``muster``."""
+    m = re.search(muster + r"[^\n]{0,%d}?" % abstand + gruppe, text, flags)
+    if m:
+        return m.group(m.lastindex or 1) if m.lastindex else m.group(0)
+    return None
+
+
+def _betrag_nach(text: str, muster: str, abstand: int = 80, mehrzeilig: bool = False) -> float | None:
+    zwischen = r"[\s\S]{0,%d}?" % abstand if mehrzeilig else r"[^\n]{0,%d}?" % abstand
+    m = re.search("(?:" + muster + ")" + zwischen + r"(?<![\d.,])" + _BETRAG + r"(?!\d)", text, re.IGNORECASE)
+    return zahl(m.group(m.lastindex)) if m else None
+
+
+def _datum_nach(text: str, muster: str, abstand: int = 60, mehrzeilig: bool = False) -> str | None:
+    zwischen = r"[\s\S]{0,%d}?" % abstand if mehrzeilig else r"[^\n]{0,%d}?" % abstand
+    m = re.search("(?:" + muster + ")" + zwischen + r"(?<![\d.])" + _DATUM + r"(?!\d)", text, re.IGNORECASE)
+    if not m:
+        return None
+    n = m.lastindex or 0
+    return datum(f"{m.group(n - 2)}.{m.group(n - 1)}.{m.group(n)}")
+
+
+# ---------------------------------------------------------------- Zahlweise
+
+ZAHLWEISEN = {
+    "monatlich": r"monat(?:lich|lichen|lichem)|monthly|mtl\.",
+    "vierteljährlich": r"viertelj[äa]hrlich|quartalsweise|quarterly",
+    "halbjährlich": r"halbj[äa]hrlich",
+    "jährlich": r"(?<!viertel)(?<!halb)j[äa]hrlich|yearly|annual",
+    "einmalig": r"einmal(?:ig|beitrag)",
+}
+
+
+def zahlweise(text: str | None) -> str | None:
+    t = str(text or "")
+    beste = None
+    for name, muster in ZAHLWEISEN.items():
+        m = re.search(muster, t, re.IGNORECASE)
+        if m and (beste is None or m.start() < beste[0]):
+            beste = (m.start(), name)
+    return beste[1] if beste else None
+
+
+def jahresbeitrag(beitrag: float | None, zw: str | None) -> float | None:
+    if beitrag is None:
+        return None
+    n = wissen.ZAHLUNGEN_PRO_JAHR.get(zw or "jährlich", 1)
+    return round(beitrag * n, 2) if n else 0.0
+
+
+# ---------------------------------------------------------------- Versicherer
+
+VERSICHERER = [
+    ("AXA", r"\baxa\b"),
+    ("Roland Rechtsschutz", r"\broland\b"),
+    ("SV SparkassenVersicherung", r"sparkassen\s?versicherung|\bsv direktversicherung|\bsv versicherung"),
+    ("Generali", r"\bgenerali\b"),
+    ("BHW Bausparkasse", r"\bbhw\b"),
+    ("Allianz", r"\ballianz\b"),
+    ("HUK-Coburg", r"\bhuk\b|huk-coburg|huk24"),
+    ("ERGO", r"\bergo\b"),
+    ("R+V", r"\br\s?\+\s?v\b"),
+    ("Debeka", r"\bdebeka\b"),
+    ("DEVK", r"\bdevk\b"),
+    ("LVM", r"\blvm\b"),
+    ("Signal Iduna", r"signal\s?iduna"),
+    ("Gothaer", r"\bgothaer\b"),
+    ("Zurich", r"\bzurich\b"),
+    ("Württembergische", r"w[üu]rttembergische|\bwgv\b"),
+    ("Barmenia", r"\bbarmenia\b"),
+    ("HanseMerkur", r"hanse\s?merkur"),
+    ("DKV", r"\bdkv\b"),
+    ("Provinzial", r"\bprovinzial\b"),
+    ("VHV", r"\bvhv\b"),
+    ("ADAC", r"\badac\b"),
+    ("Arag", r"\barag\b"),
+    ("Alte Leipziger", r"alte leipziger"),
+    ("Nürnberger", r"n[üu]rnberger"),
+    ("Continentale", r"continentale"),
+    ("Swiss Life", r"swiss\s?life"),
+    ("Canada Life", r"canada\s?life"),
+    ("Cosmos Direkt", r"cosmos\s?direkt"),
+    ("Hannoversche", r"hannoversche"),
+    ("Schwäbisch Hall", r"schw[äa]bisch hall"),
+    ("LBS", r"\blbs\b"),
+    ("Wüstenrot", r"w[üu]stenrot"),
+    ("Deutsche Rentenversicherung", r"deutsche rentenversicherung"),
+    ("Coinbase", r"\bcoinbase\b"),
+]
+_VERS_RE = [(n, re.compile(m, re.IGNORECASE)) for n, m in VERSICHERER]
+
+
+def versicherer(text: str, korrespondent: str | None = None) -> str | None:
+    for quelle in (korrespondent or "", str(text or "")[:4000], str(text or "")):
+        if not quelle:
+            continue
+        treffer = []
+        for name, muster in _VERS_RE:
+            m = muster.search(quelle)
+            if m:
+                treffer.append((m.start(), name))
+        if treffer:
+            return min(treffer)[1]
+    return None
+
+
+# ---------------------------------------------------------------- Vertragsnummern
+
+# „Versicherungs-Nr.: 12345678901“, „Kfz-Versicherung Nr. 98765432109“, „Vertragsnummer 1234567890“,
+# „Nr.: 4711000 001“, „bAV Nr. 1.2 345 678.90“, „Versicherungsschein-Nummer: 1.23.4567890“
+_NUMMER_ANKER = re.compile(
+    r"(?:versicherungs(?:schein)?[- ]?(?:nr|nummer)|vertrags[- ]?(?:nr|nummer)|police[- ]?(?:nr|nummer)|"
+    r"vnr|ihre nr|(?<![a-zäöü])nr)\.?\s*:?\s*"
+    r"(?:[A-Za-zäöüÄÖÜß+/-]{0,40}?\s)?"  # z. B. „Unfallversicherung mit … Beitragsrückzahlung“ vor der Nummer
+    r"\[?((?:\d[\d .]{4,18}\d|[\dX]{6,14}))\b",
+    re.IGNORECASE,
+)
+
+
+def nummer_norm(nummer: str | None) -> str:
+    """Vergleichbare Form: nur Ziffern/Buchstaben, ohne Prüfziffer-Anhang „-4“ bzw. „/P/7“, ohne führende Nullen."""
+    s = str(nummer or "").strip().upper()
+    s = re.split(r"/", s)[0]
+    s = re.sub(r"-\d{1,2}$", "", s)
+    s = re.sub(r"[^0-9A-Z]", "", s)
+    return s.lstrip("0") or s
+
+
+def _plausible_nummer(roh: str) -> bool:
+    n = nummer_norm(roh)
+    if len(n) < 7 or len(n) > 16:
+        return False
+    if re.fullmatch(r"(19|20)\d{2}\d{2}\d{2}", n):  # Datum ohne Punkte
+        return False
+    return sum(ch.isdigit() for ch in n) >= 6
+
+
+def nummern(text: str) -> list[tuple[int, str]]:
+    """(Position, Nummer) aller Vertragsnummern im Text, in Reihenfolge."""
+    aus: list[tuple[int, str]] = []
+    for m in _NUMMER_ANKER.finditer(text):
+        roh = m.group(1).strip()
+        # Datumsangaben, Telefonnummern, Bankleitzahlen aussortieren
+        vorher = text[max(0, m.start() - 25) : m.start()].lower()
+        if re.search(r"telefon|fax|iban|blz|steuer|ust|handelsreg|hr ?b|mandat|gläubiger|kunden|orga|vermittler|"
+                     r"agentur|partner|rechnungs|bestell|referenz|kassenzeichen|aktenz|order", vorher):
+            continue
+        if not _plausible_nummer(roh):
+            continue
+        aus.append((m.start(), roh))
+    return aus
+
+
+# ---------------------------------------------------------------- Sparten
+
+_SPARTE_MUSTER: list[tuple[str, str]] = [
+    ("unfall_br", r"beitrags-?\s?r[üu]ckgew[äa]hr|garantierter beitragsr[üu]ckzahlung|pr[äa]mienr[üu]ckgew[äa]hr|\bubr\b"),
+    ("bav", r"direktversicherung|betriebliche[nr]? altersversorgung|\bbav\b|pensionskasse|entgeltumwandlung"),
+    ("bausparen", r"bauspar"),
+    ("kapitalleben", r"einzelkapital|kapitalversicherung|fondsgebundene lebens|kapitalbildende|\bclip\b|"
+                     r"lebensversicherung auf den"),
+    ("rente_privat", r"private rentenversicherung|aufgeschobene rentenversicherung"),
+    ("riester", r"riester"),
+    ("ruerup", r"r[üu]rup|basisrente"),
+    ("bu", r"berufsunf[äa]higkeit"),
+    ("risikoleben", r"risikolebens"),
+    ("sterbegeld", r"sterbegeld"),
+    ("restschuld", r"restschuld"),
+    ("geraete", r"handyversicherung|ger[äa]teversicherung|elektronikversicherung"),
+    ("zahnzusatz", r"zahnersatz|zahnzusatz|\bdent ?(?:premium|plus|komfort|start|basis|best)\b"),
+    ("pflege", r"pflegetagegeld|pflege-?bahr|\bgepv\b|pflegezusatz|pflegerente"),
+    ("auslandsreise", r"reisekranken|auslandsreise|auslandskranken|singletravel|familytravel"),
+    ("reise", r"reiser[üu]cktritt|reisegep[äa]ck"),
+    ("kfz", r"\bkfz\b|kfz-|kraftfahrt|teilkasko|vollkasko|kaskoversicherung|amtliche[ns]? kennzeichen"),
+    ("wohngebaeude", r"wohngeb[äa]ude"),
+    ("hausrat", r"hausrat"),
+    ("glas", r"glasversicherung|\bglas\b"),
+    ("internet", r"internetschutz|cyber"),
+    ("haftpflicht", r"privathaftpflicht|privat-haftpflicht|private haftpflicht|\bphv\b"),
+    ("tierhalter", r"tierhalter|hundehalter|pferdehalter"),
+    ("rechtsschutz", r"rechtsschutz"),
+    ("unfall", r"unfall"),
+    ("kranken_zusatz", r"krankenversicherung|krankenzusatz|zusatzversicherung"),
+]
+_SPARTE_RE = [(s, re.compile(m, re.IGNORECASE)) for s, m in _SPARTE_MUSTER]
+# Sparten, die andere „schlucken“ (Unfall mit Beitragsrückgewähr ist keine zweite Unfallversicherung …)
+_VERDRAENGT = {
+    "unfall_br": {"unfall", "kapitalleben"},
+    "bav": {"rente_privat", "kapitalleben"},
+    "pflege": {"kranken_zusatz"},
+    "zahnzusatz": {"kranken_zusatz"},
+    "auslandsreise": {"kranken_zusatz"},
+    "kfz": {"haftpflicht", "unfall"},
+    "bausparen": {"kranken_zusatz"},
+}
+
+
+def sparten(text: str, kopf: str = "") -> list[str]:
+    """Sparten im Text – im Kopf (Titel, Überschrift) zählen Treffer doppelt; Reihenfolge nach Häufigkeit."""
+    punkte: dict[str, int] = {}
+    for s, muster in _SPARTE_RE:
+        n = len(muster.findall(text or "")) + 3 * len(muster.findall(kopf or ""))
+        if n:
+            punkte[s] = n
+    for s, weg in _VERDRAENGT.items():
+        if s in punkte:
+            for w in weg:
+                punkte.pop(w, None)
+    return [s for s, _ in sorted(punkte.items(), key=lambda kv: -kv[1])]
+
+
+# ---------------------------------------------------------------- Kennzeichen, Personen
+
+KENNZEICHEN_RE = re.compile(r"\b([A-ZÄÖÜ]{1,3})[- ]([A-Z]{1,2}) ?(\d{1,4})([EH])?\b")
+
+
+def kennzeichen(text: str) -> list[str]:
+    aus = []
+    for m in KENNZEICHEN_RE.finditer(text or ""):
+        kontext = text[max(0, m.start() - 60) : m.end() + 5].lower()
+        if not re.search(r"kennzeichen|fahrzeug\b|f[üu]r das fahrzeug|kfz-versicherung|/\s*$|versicherung\s*/", kontext):
+            continue
+        kz = f"{m.group(1)}-{m.group(2)} {m.group(3)}{m.group(4) or ''}"
+        if kz not in aus:
+            aus.append(kz)
+    return aus
+
+
+def personen(text: str, namen: dict[str, str]) -> list[str]:
+    """Personen (IDs) nach ihrem Vornamen; ``namen`` = {Vorname: ID}. Bevorzugt Zeilen mit „versicherte Person“."""
+    t = str(text or "")
+    gefunden: list[str] = []
+    bereiche = [m.group(0) for m in re.finditer(r"versicherte[n]? person[^\n]*(?:\n[^\n]*){0,3}", t, re.IGNORECASE)]
+    for bereich in bereiche or [t]:
+        for vorname, pid in namen.items():
+            if pid not in gefunden and re.search(r"\b" + re.escape(vorname) + r"\b", bereich, re.IGNORECASE):
+                gefunden.append(pid)
+    return gefunden
+
+
+# ---------------------------------------------------------------- Dokumentart
+
+def dokument_art(titel: str, text: str) -> str:
+    t = (titel or "") + "\n" + str(text or "")[:3000]
+    regeln = [
+        ("uebersicht", r"versicherungs[üu]bersicht|meine versicherungen"),
+        ("kuendigung", r"k[üu]ndigungsbest[äa]tigung|vertragsaufhebung|storniert|best[äa]tigen (?:wir )?die k[üu]ndigung"),
+        ("anpassung", r"beitragsanpassung|beitragserh[öo]hung|neuer (?:jahres)?beitrag|ihr neuer"),
+        ("beitragsrechnung", r"beitragsrechnung|beitragsrechung|rechnung zum versicherungsschein"),
+        ("nachtrag", r"nachtrag|fahrzeugwechsel|[äa]nderungsnachtrag"),
+        ("police", r"versicherungsschein|police"),
+        ("renteninfo", r"renteninformation|standmitteilung|leistungs[üu]bersicht|vertragswerte"),
+        ("kontoauszug", r"kontoauszug|jahreskontoauszug|kontostand"),
+        ("steuer", r"jahressteuerbescheinigung|steuerbescheinigung|ertr[äa]gnisaufstellung"),
+        ("angebot", r"angebot|antrag"),
+    ]
+    for art, muster in regeln:
+        if re.search(muster, t, re.IGNORECASE):
+            return art
+    return "sonstiges"
+
+
+# ---------------------------------------------------------------- Fakten eines Abschnitts
+
+_TEIL_MAP = {
+    "wohngeb": "wohngebaeude", "hausrat": "hausrat", "glas": "glas", "privathaftpflicht": "haftpflicht",
+    "internetschutz": "internet", "haftpflicht": "haftpflicht", "unfall": "unfall", "rechtsschutz": "rechtsschutz",
+}
+
+
+def _teile(text: str) -> dict[str, dict[str, Any]]:
+    """„Beitrag Wohngebäudeversicherung monatlich 80,00 EUR“ → {"wohngebaeude": {"beitrag": 80.0, …}}."""
+    aus: dict[str, dict[str, Any]] = {}
+    for m in re.finditer(
+        r"beitrag\s+([a-zäöüß]+?)(?:versicherung)?\s+(monatlich|viertelj[äa]hrlich|halbj[äa]hrlich|j[äa]hrlich)\s+"
+        + _BETRAG, text, re.IGNORECASE):
+        name = m.group(1).lower()
+        sparte = next((v for k, v in _TEIL_MAP.items() if name.startswith(k)), None)
+        if not sparte:
+            continue
+        zw = zahlweise(m.group(2))
+        b = zahl(m.group(3))
+        aus[sparte] = {"beitrag": b, "zahlweise": zw, "jahresbeitrag": jahresbeitrag(b, zw)}
+    # Kfz: „Folgebeitrag … Kfz-Haftpflichtversicherung 150,00 / Kaskoversicherung 200,00“
+    fb = re.search(r"folgebeitrag[\s\S]{0,40}?kfz-haftpflichtversicherung\s+" + _BETRAG
+                   + r"(?:[\s\S]{0,40}?kaskoversicherung\s+" + _BETRAG + r")?", text, re.IGNORECASE)
+    if fb:
+        aus["kfz_haftpflicht"] = {"beitrag": zahl(fb.group(1)), "zahlweise": "jährlich",
+                                  "jahresbeitrag": zahl(fb.group(1))}
+        if fb.group(2):
+            aus["kfz_kasko"] = {"beitrag": zahl(fb.group(2)), "zahlweise": "jährlich", "jahresbeitrag": zahl(fb.group(2))}
+    return aus
+
+
+def _beitrag(text: str) -> tuple[float | None, str | None, str | None]:
+    """(Beitrag je Zahlung, Zahlweise, gültig ab) – nach Verlässlichkeit der Muster."""
+    t = text
+    # 1. „Ihr neuer Jahresbeitrag (Gesamtbeitrag inkl. 19% …) 456,78“
+    b = _betrag_nach(t, r"(?:ihr )?neuer jahresbeitrag", 90)
+    if b is not None:
+        ab = _datum_nach(t, r"gilt ab(?: dem)?", 20, True) or _datum_nach(t, r"beitragsrechnung zum", 5)
+        return b, "jährlich", ab
+    # 2. „Folgebeitrag jährlich in Euro 345,67“ / „Gesamtbeitrag in Euro jährlich 345,67 EUR“
+    m = re.search(r"(?:folgebeitrag|gesamtbeitrag)(?: in euro)?\s+(monatlich|viertelj[äa]hrlich|halbj[äa]hrlich|j[äa]hrlich)"
+                  r"(?: in euro)?\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        return zahl(m.group(2)), zahlweise(m.group(1)), None
+    m = re.search(r"gesamtbeitrag in euro (j[äa]hrlich|monatlich|viertelj[äa]hrlich|halbj[äa]hrlich)\s+" + _BETRAG, t,
+                  re.IGNORECASE)
+    if m:
+        return zahl(m.group(2)), zahlweise(m.group(1)), None
+    # 3. „Monatlicher Gesamtbeitrag ab 01.01.2026 150,00 EUR“
+    m = re.search(r"(monatlich|viertelj[äa]hrlich|halbj[äa]hrlich|j[äa]hrlich)er gesamtbeitrag ab\s+" + _DATUM
+                  + r"\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        return zahl(m.group(5)), zahlweise(m.group(1)), datum(f"{m.group(2)}.{m.group(3)}.{m.group(4)}")
+    # 4. „Tariflicher Monatsbeitrag 25,00 €“, „Derzeitiger monatlicher Beitrag 20,00“
+    b = _betrag_nach(t, r"(?:tariflicher monatsbeitrag|derzeitiger monatl\s?icher beitrag|monatlicher beitrag)", 30)
+    if b is not None:
+        return b, "monatlich", None
+    m = re.search(r"beitrag\s*\n\s*" + _BETRAG + r"\s*\n\s*derzeitiger monatl\s?icher beitrag", t, re.IGNORECASE)
+    if m:
+        return zahl(m.group(1)), "monatlich", None
+    # 5. „Zu zahlender Gesamtbetrag“ + „Zum Vertrag wurde eine jährliche Zahlweise vereinbart“
+    zw_m = re.search(r"(monatliche|viertelj[äa]hrliche|halbj[äa]hrliche|j[äa]hrliche) zahlweise vereinbart", t,
+                     re.IGNORECASE)
+    if zw_m:
+        b = _betrag_nach(t, r"(?:gesamtbetrag (?:über|von)|zu zahlender gesamtbetrag)", 40, True)
+        if b is None:
+            b = _betrag_nach(t, r"betrag in eur", 120, True)
+        if b is not None:
+            ab = _datum_nach(t, r"f[äa]lligkeitsdatum", 5)
+            return b, zahlweise(zw_m.group(1)), ab
+    # 6. „Gesamtbeitrag monatlich 100,00 EUR“
+    m = re.search(r"gesamtbeitrag\s+(monatlich|viertelj[äa]hrlich|halbj[äa]hrlich|j[äa]hrlich)\s+" + _BETRAG, t,
+                  re.IGNORECASE)
+    if m:
+        ab = (_datum_nach(t, r"f[üu]r den zeitraum", 5) or _datum_nach(t, r"[äa]nderungsbeginn", 5))
+        return zahl(m.group(2)), zahlweise(m.group(1)), ab
+    # 7. Web-Text „Beitrag: 50,00 Euro / Monatlich“
+    m = re.search(r"beitrag:?\s*" + _BETRAG + r"\s*(?:euro|eur|€)\s*/?\s*(monatlich|viertelj[äa]hrlich|halbj[äa]hrlich|"
+                  r"j[äa]hrlich)", t, re.IGNORECASE)
+    if m:
+        return zahl(m.group(1)), zahlweise(m.group(2)), None
+    # 8. allgemein: „Jahresbeitrag 123,45“
+    b = _betrag_nach(t, r"jahresbeitrag", 40)
+    if b is not None:
+        return b, "jährlich", None
+    return None, None, None
+
+
+def _werte(text: str) -> dict[str, Any]:
+    t = text
+    w: dict[str, Any] = {}
+
+    def setzen(name: str, wert: float | None) -> None:
+        if wert is not None and name not in w:
+            w[name] = wert
+
+    # Rückkaufswert: „Leistung bei Rückkauf zum … 10.000,00 EUR“ / „Wert des Vertrags zum 01.08.2026 2.000,00 2.050,00“
+    m = re.search(r"leistung bei r[üu]ckkauf zum[^\n]{0,30}?" + _DATUM + r"\)?\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        setzen("rueckkaufswert", zahl(m.group(4)))
+        w["stand"] = datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}")
+    m = re.search(r"wert des vertrags zum\s+" + _DATUM + r"\s+" + _BETRAG + r"(?:\s+" + _BETRAG + r")?", t, re.IGNORECASE)
+    if m:
+        setzen("rueckkaufswert", zahl(m.group(5) or m.group(4)))
+        setzen("rueckkaufswert_garantiert", zahl(m.group(4)))
+        w.setdefault("stand", datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}"))
+    # Leistung zum Ablauf: „Leistungen im Erlebensfall zum 01.08.2040 … 5.000,00 5.200,00“
+    m = re.search(r"leistungen im erlebensfall zum\s+" + _DATUM + r"[\s\S]{0,160}?" + _BETRAG + r"\s+" + _BETRAG, t,
+                  re.IGNORECASE)
+    if m:
+        setzen("ablauf_garantiert", zahl(m.group(4)))
+        setzen("ablauf_gesamt", zahl(m.group(5)))
+        w["ablauf_datum"] = datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}")
+    m = re.search(r"m[öo]gliche gesamtleistung bei einer fondsentwicklung von 4 ?%\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        setzen("ablauf_prognose_4", zahl(m.group(1)))
+    m = re.search(r"m[öo]gliche gesamtleistung bei einer fondsentwicklung von 6 ?%\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        setzen("ablauf_prognose_6", zahl(m.group(1)))
+    setzen("todesfall", _betrag_nach(t, r"todesfal+(?:l)?eistung", 20))
+    # Policendarlehen: „Beliehene Anteile (Sachdarlehen) … 40,000 Anteile / 8.000,00 EUR“
+    setzen("darlehen", _betrag_nach(t, r"beliehene anteile|policendarlehen|vorauszahlung auf die versicherungsleistung",
+                                    120, True))
+    setzen("beitragssumme", _betrag_nach(t, r"summe der bisher gezahlten beitr[äa]ge", 40))
+    m = re.search(r"monatliche mindestrente ab\s+" + _DATUM + r"\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        setzen("rente_garantiert", zahl(m.group(4)))
+        w["rentenbeginn"] = datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}")
+    m = re.search(r"mindest-?kapitalabfindung zum\s+" + _DATUM + r"\s+" + _BETRAG, t, re.IGNORECASE)
+    if m:
+        setzen("kapital_garantiert", zahl(m.group(4)))
+    setzen("rente_garantiert", _betrag_nach(t, r"garantierte (?:beitragsfreie )?monatliche rente", 30))
+    rb = _datum_nach(t, r"(?:vereinbarter )?renten(?:zahlungs)?beginn", 20)
+    if rb:
+        w.setdefault("rentenbeginn", rb)
+    # Bausparen
+    setzen("bausparsumme", _betrag_nach(t, r"bausparsumme", 30))
+    m = re.search(r"kontostand per\s+" + _DATUM + r"\s*:?\s*(-?\d{1,3}(?:\.\d{3})*[.,]\d{2})", t, re.IGNORECASE)
+    if m:
+        setzen("guthaben", zahl(m.group(4).replace(".", ",") if re.search(r"\.\d{2}$", m.group(4)) and
+                                 m.group(4).count(".") == 1 else m.group(4)))
+        w.setdefault("stand", datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}"))
+    setzen("guthabenzinsen", _betrag_nach(t, r"guthabenzinsen", 20))
+    # Renteninformation der Deutschen Rentenversicherung
+    setzen("drv_anwartschaft", _betrag_nach(t, r"bislang erreichte rentenanwartschaft[\s\S]{0,80}?monatlichen "
+                                               r"rente von:?", 5, True))
+    setzen("drv_hochrechnung", _betrag_nach(t, r"durchschnitt der letzten f[üu]nf[\s\S]{0,200}?rente von:?", 5, True))
+    setzen("drv_erwerbsminderung", _betrag_nach(t, r"voll\s*erwerbsgemindert[\s\S]{0,80}?rente von:?", 5, True))
+    # OCR verschiebt Tabellenspalten: eine „Todesfallleistung“ weit unter der Beitragssumme ist eine Nachbarzeile
+    if w.get("todesfall") is not None and w.get("beitragssumme") and w["todesfall"] < 0.2 * w["beitragssumme"]:
+        w.pop("todesfall")
+    return w
+
+
+_FONDS_RE = re.compile(r"\n([A-Za-zÄÖÜäöü][^\n]{1,50}?)\s+(\d{1,6},\d{1,4})\s+anteile zum kurs\s+" + _BETRAG
+                       + r"\s*(?:eur|€)?\s+" + _BETRAG, re.IGNORECASE)
+
+
+def _fonds(text: str) -> list[dict[str, Any]]:
+    aus = []
+    for m in _FONDS_RE.finditer("\n" + text):
+        aus.append({"name": m.group(1).strip(), "anteile": zahl(m.group(2)), "kurs": zahl(m.group(3)),
+                    "wert": zahl(m.group(4))})
+    return aus
+
+
+def _bausteine(text: str) -> list[str]:
+    aus = []
+    for m in re.finditer(r"baustein\s+([A-ZÄÖÜa-zäöü][A-Za-zÄÖÜäöüß/ -]{1,50}?)\s+(nicht\s+)?versichert\b", text,
+                         re.IGNORECASE):
+        name = m.group(1).strip()
+        if m.group(2) or re.search(r"\bnicht$|[?0-9]", name, re.IGNORECASE):
+            continue
+        if name not in aus:
+            aus.append(name)
+    return aus
+
+
+_TEIL_SPARTE = {"kfz_haftpflicht": "kfz", "kfz_kasko": "kfz"}
+
+
+def _kopfbereich(text: str) -> str:
+    """Anfang des Abschnitts und Zeilen mit Beiträgen – ohne Bedingungswerk (AVB), das alle Sparten erwähnt."""
+    ende = text.find("\n", 1800)
+    ende = len(text) if ende < 0 else ende
+    t = text[:ende]
+    zeilen = [z for z in text[ende:].split("\n") if re.search(r"beitrag|versicherungs-?nr|nr\.|tarif", z, re.IGNORECASE)]
+    return t + "\n" + "\n".join(zeilen[:40])
+
+
+# „Für Verträge mit Vertragsbeginn bis 31.12.2008 …“ ist eine Regel aus dem Kleingedruckten, kein Datum des Vertrags
+_KEIN_BEREICH = r"(?!\s*(?:bis|ab|vor|nach|seit)\b)"
+
+
+def abschnitt_lesen(text: str, kopf: str = "", namen: dict[str, str] | None = None) -> dict[str, Any]:
+    """Fakten eines Abschnitts (ohne Nummer)."""
+    f: dict[str, Any] = {}
+    teile = _teile(text)
+    if teile:
+        f["teile"] = teile
+    kopfbereich = _kopfbereich(text)
+    sp = [_TEIL_SPARTE.get(k, k) for k in teile] if teile else sparten(kopfbereich, kopf)
+    sp = list(dict.fromkeys(sp))
+    if sp:
+        f["sparten"] = sp
+    b, zw, ab = _beitrag(text)
+    if b is not None:
+        f["beitrag"] = b
+        f["zahlweise"] = zw or zahlweise(text)
+        f["jahresbeitrag"] = jahresbeitrag(b, f["zahlweise"])
+    if ab:
+        f["gueltig_ab"] = ab
+    beginn = (_datum_nach(text, r"versicherungsbeginn:?" + _KEIN_BEREICH, 30)
+              or _datum_nach(text, r"\bbeginn:", 10)
+              or _datum_nach(text, r"vertragsbeginn:?" + _KEIN_BEREICH, 30))
+    if beginn:
+        f["beginn"] = beginn
+    ablauf = (_datum_nach(text, r"versicherungsablauf:?", 20) or _datum_nach(text, r"vertragsablauf:?", 20)
+              or _datum_nach(text, r"ablauftermins? zum", 10) or _datum_nach(text, r"ablauf der beitragszahlungsdauer", 10))
+    if ablauf:
+        f["ablauf"] = ablauf
+    hf = re.search(r"hauptf[äa]lligkeit:?\s*(\d{1,2})\.\s?(\d{1,2})\.?", text, re.IGNORECASE)
+    if hf:
+        f["hauptfaelligkeit"] = f"{int(hf.group(2)):02d}-{int(hf.group(1)):02d}"
+    ende = (_datum_nach(text, r"storniert zum", 5) or _datum_nach(text, r"(?:vertrag|versicherung) endet (?:am|zum)", 5)
+            or _datum_nach(text, r"gek[üu]ndigt zum", 5) or _datum_nach(text, r"aufgehoben zum", 5))
+    if ende:
+        f["ende"] = ende
+    if re.search(r"(?:versicherung|vertrag) ist (?:seit [^\n]{0,25})?beitragsfrei|wurde (?:zum [\d.]{8,10} )?"
+                 r"beitragsfrei gestellt", text, re.IGNORECASE):
+        f["status"] = "beitragsfrei"
+    kz = kennzeichen(kopf + "\n" + text[:3000])
+    if kz:
+        f["objekt"] = kz[0]
+    if namen:
+        p = personen(text, namen)
+        if p:
+            f["personen"] = p
+    werte = _werte(text)
+    if werte:
+        f["werte"] = werte
+    fonds = _fonds(text)
+    if fonds:
+        f["fonds"] = fonds
+    bs = _bausteine(text)
+    if bs:
+        f["bausteine"] = bs
+    vergleich = _betrag_nach(text, r"vergleichsbeitrag von", 10)
+    if vergleich is not None and f.get("jahresbeitrag") and f["jahresbeitrag"] > vergleich + 0.5:
+        f["sonderkuendigung"] = {"grund": f"Beitrag {f['jahresbeitrag']:.2f} € liegt über dem Vergleichsbeitrag "
+                                          f"{vergleich:.2f} € (Beitragserhöhung)", "monate": 1,
+                                 "vergleichsbeitrag": vergleich}
+    elif re.search(r"au(?:ß|ss)erordentliche[sn]? k[üu]ndigungsrecht|sonderk[üu]ndigungsrecht", text, re.IGNORECASE) and \
+            re.search(r"erh[öo]h", text, re.IGNORECASE):
+        f["sonderkuendigung"] = {"grund": "Der Versicherer nennt ein Sonderkündigungsrecht wegen Beitragserhöhung.",
+                                 "monate": 2 if "kranken" in " ".join(sp) else 1}
+    wf = re.search(r"wohnfl[äa]che:?\s*(\d{2,4})\s*(?:qm|m²|m2)", text, re.IGNORECASE)
+    if wf:
+        f["wohnflaeche"] = int(wf.group(1))
+    sb = re.search(r"(?:mit|selbstbeteiligung(?: je versicherungsfall)?:?)\s*(\d{2,5})\s*(?:euro|eur|€)\s*"
+                   r"(?:selbstbeteiligung)?", text, re.IGNORECASE)
+    if sb:
+        f["sb"] = int(sb.group(1))
+    elif re.search(r"selbstbeteiligung je ?versicherungsfall\s+keine", text, re.IGNORECASE):
+        f["sb"] = 0
+    vs = _betrag_nach(text, r"(?:pauschale )?versicherungssumme(?: von)?", 60) or _betrag_nach(text, r"deckungssumme:?", 10)
+    if vs is None:
+        m = re.search(r"versicherungssumme[^\n]{0,80}?(\d{1,3}(?:\.\d{3})+)\s*(?:eur|euro|€)", text, re.IGNORECASE)
+        vs = zahl(m.group(1)) if m else None
+    if vs:
+        f["summe"] = vs
+    if re.search(r"versicherungsnehmer:?\s*[^\n]{0,60}(gmbh|\bag\b|kg\b|e\.v\.)", text, re.IGNORECASE) and \
+            re.search(r"direktversicherung|altersversorgung|\bbav\b", text, re.IGNORECASE):
+        f["arbeitgeber"] = True
+    return f
+
+
+# ---------------------------------------------------------------- Übersichten (mehrere Verträge, z. B. My AXA)
+
+_AXA_KOPF = re.compile(
+    r"^(krankenversicherung|kfz-versicherung[^\n]*|rechtsschutz-versicherung|boxflex|rund ums haus|"
+    r"unfall-versicherung(?: mit beitrags-r[üu]ckgew[äa]hr)?|einzelkapital-versicherung|bausparen|"
+    r"[a-zäöü -]*versicherung)\s*$", re.IGNORECASE)
+
+
+_JUNK = re.compile(r"^(axa konzern|axa\.de|.*\baxa\.de\b|\d+\s*/\s*\d*\s*(axa\.de)?$|\d+$|einzug|f[äa]lligkeit|beitrag|"
+                   r"zahlungsweise|aktive versicherungen|archivierte|meine versicherungen|versicherungs[üu]bersicht)",
+                   re.IGNORECASE)
+_WERT = re.compile(r"\d,\d{2} euro|^[\dX]{6,}|versicherungsbeginn|vertragsablauf|^[\d.]+$|^(monatlich|j[äa]hrlich|"
+                   r"halbj[äa]hrlich|viertelj[äa]hrlich)$", re.IGNORECASE)
+
+
+def _axa_uebersicht(text: str, namen: dict[str, str] | None) -> list[dict[str, Any]]:
+    """„My AXA Versicherungsübersicht“ (PDF aus der App bzw. dem Kundenportal) – beide Layouts."""
+    zeilen = [z.strip() for z in text.split("\n")]
+    starts = [i for i, z in enumerate(zeilen) if re.match(r"versicherungsnummer", z, re.IGNORECASE)]
+    archiv_ab = next((i for i, z in enumerate(zeilen) if re.match(r"archivierte versicherungen", z, re.IGNORECASE)),
+                     len(zeilen))
+    koepfe: list[tuple[int, list[str]]] = []
+    for i in starts:
+        kopf_zeilen: list[str] = []
+        k = i - 1
+        anfang = i
+        while k >= 0 and len(kopf_zeilen) < 3:
+            v = zeilen[k]
+            if not v or _JUNK.match(v):
+                if kopf_zeilen:
+                    break
+                k -= 1
+                continue
+            if _WERT.search(v):
+                break
+            kopf_zeilen.insert(0, v)
+            anfang = k
+            k -= 1
+        koepfe.append((anfang, kopf_zeilen))
+    aus: list[dict[str, Any]] = []
+    for n, i in enumerate(starts):
+        ende = koepfe[n + 1][0] if n + 1 < len(starts) else len(zeilen)
+        block = "\n".join(zeilen[i:ende])
+        kopf_zeilen = koepfe[n][1]
+        nr = re.search(r"versicherungsnummer[\s\S]{0,80}?\b([\dX]{7,14})\b", block, re.IGNORECASE)
+        if not nr:
+            continue
+        kopf = " ".join(kopf_zeilen)
+        f: dict[str, Any] = {"nummer": nr.group(1), "produkt": kopf_zeilen[0] if kopf_zeilen else "", "kopf": kopf}
+        # „Kfz-Haftpflichtversicherung | Schutzbrief | Vollkasko“ – was der Vertrag umfasst
+        umfang = [u.strip() for z in kopf_zeilen[1:] for u in z.split("|") if u.strip()]
+        if umfang:
+            f["umfang"] = umfang
+        sp = _sparten_axa(kopf)
+        if sp:
+            f["sparten"] = sp
+        rest = block[nr.end():]
+        daten = [d for d in (datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}") for m in DATUM_RE.finditer(rest)) if d]
+        if daten:
+            f["beginn"] = daten[0]
+        if len(daten) >= 2:
+            f["ablauf"] = daten[1]
+        b = re.search(_BETRAG + r"\s*euro", block, re.IGNORECASE)
+        if b:
+            f["beitrag"] = zahl(b.group(1))
+            zw = zahlweise(block[b.end():])
+            if f["beitrag"] == 0:
+                f["status"] = "beitragsfrei"
+                f["zahlweise"] = None
+                f["jahresbeitrag"] = 0.0
+            else:
+                f["zahlweise"] = zw
+                f["jahresbeitrag"] = jahresbeitrag(f["beitrag"], zw) if zw else None
+        kz = kennzeichen(kopf.replace("/", " / ") + " ")
+        if not kz:
+            m = re.search(r"/\s*([A-ZÄÖÜ]{1,3})[- ]([A-Z]{1,2}) ?(\d{1,4})([EH])?", kopf)
+            if m:
+                kz = [f"{m.group(1)}-{m.group(2)} {m.group(3)}{m.group(4) or ''}"]
+        if kz:
+            f["objekt"] = kz[0]
+        if "bhw" in kopf.lower() or re.search(r"\bbhw\b", block[:200], re.IGNORECASE):
+            f["versicherer"] = "BHW Bausparkasse"
+        if i > archiv_ab:
+            f["status"] = "beendet"
+        aus.append(f)
+    return aus
+
+
+def _sparten_axa(kopf: str) -> list[str]:
+    k = kopf.lower()
+    if "beitrags-r" in k or "beitragsr" in k:
+        return ["unfall_br"]
+    if k.startswith("kfz"):
+        return ["kfz"]
+    if "einzelkapital" in k or "lebensversicherung" in k:
+        return ["kapitalleben"]
+    if "bausparen" in k:
+        return ["bausparen"]
+    if "krankenversicherung" in k and "|" not in k:
+        return ["kranken_zusatz"]
+    sp = sparten(kopf)
+    return sp
+
+
+# ---------------------------------------------------------------- Hauptfunktion
+
+def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dict[str, Any]:
+    """Ein Dokument lesen. ``dok`` = {id, titel, datum, text, korrespondent, typ}."""
+    roh = str(dok.get("text") or "")
+    text = normalisieren(roh)
+    titel = str(dok.get("titel") or "")
+    art = dokument_art(titel, text)
+    vers = versicherer(text, dok.get("korrespondent"))
+    beleg: dict[str, Any] = {"art": art, "datum": dok.get("datum"), "versicherer": vers, "vertraege": [],
+                             "hinweise": []}
+    if art == "uebersicht" and re.search(r"axa", text[:400] + titel, re.IGNORECASE):
+        for f in _axa_uebersicht(text, namen):
+            f.setdefault("versicherer", "AXA")
+            f["quelle_art"] = "uebersicht"
+            beleg["vertraege"].append(f)
+        return beleg
+
+    anker = nummern(text)
+    if not anker:
+        f = abschnitt_lesen(text, titel, namen)
+        if f.get("sparten") or f.get("werte") or f.get("beitrag") is not None:
+            aus_titel = nummern(titel)
+            f["nummer"] = aus_titel[0][1] if aus_titel else ""
+            f["versicherer"] = vers
+            beleg["vertraege"].append(f)
+        return beleg
+
+    # Abschnitte je Nummer (gleiche Nummer = gleicher Vertrag, Text wird zusammengelegt)
+    abschnitte: dict[str, dict[str, Any]] = {}
+    reihenfolge: list[str] = []
+    def zeilenanfang(pos: int) -> int:
+        return text.rfind("\n", 0, pos) + 1
+
+    for idx, (pos, nr) in enumerate(anker):
+        # Abschnitte beginnen am Anfang der Zeile mit der Nummer („Leistungsübersicht der CLIP … Nr.: …“)
+        bis = zeilenanfang(anker[idx + 1][0]) if idx + 1 < len(anker) else len(text)
+        # etwas Text vor der Nummer gehört dazu (Überschrift, „Kfz-Versicherung Nr. …“)
+        von = max(0, zeilenanfang(pos) - 120) if idx == 0 else zeilenanfang(pos)
+        bis = max(bis, von)
+        key = nummer_norm(nr)
+        if key not in abschnitte:
+            abschnitte[key] = {"nummer": nr, "text": ""}
+            reihenfolge.append(key)
+        abschnitte[key]["text"] += "\n" + text[von:bis]
+    # OCR-Varianten derselben Nummer (z. B. 56007654321 / 68007654321) zur häufigsten legen
+    haeufig: dict[str, int] = {}
+    for _pos, nr in anker:
+        haeufig[nummer_norm(nr)] = haeufig.get(nummer_norm(nr), 0) + 1
+    for key in sorted(reihenfolge, key=lambda k: haeufig.get(k, 0)):
+        ziel = next((k for k in sorted(reihenfolge, key=lambda k: -haeufig.get(k, 0))
+                     if k != key and haeufig.get(k, 0) >= haeufig.get(key, 0) and _aehnlich(k, key)
+                     and not geschwister(abschnitte[k]["nummer"], abschnitte[key]["nummer"])), None)
+        if ziel and key in abschnitte and ziel in abschnitte:
+            abschnitte[ziel]["text"] += "\n" + abschnitte.pop(key)["text"]
+            reihenfolge.remove(key)
+    # Text vor der ersten Nummer (Briefkopf, Anschreiben) → zur ersten Nummer
+    if anker[0][0] > 0 and reihenfolge:
+        abschnitte[reihenfolge[0]]["text"] = text[: anker[0][0]] + abschnitte[reihenfolge[0]]["text"]
+    for key in reihenfolge:
+        a = abschnitte[key]
+        f = abschnitt_lesen(a["text"], titel if len(reihenfolge) == 1 else "", namen)
+        f["nummer"] = a["nummer"]
+        f["versicherer"] = versicherer(a["text"], None) or vers
+        produkt = _produkt(a["text"])
+        if produkt:
+            f["produkt"] = produkt
+        beleg["vertraege"].append(f)
+    # Verträge ohne verwertbare Angaben weglassen (z. B. nur in einer Fußzeile erwähnt)
+    beleg["vertraege"] = [f for f in beleg["vertraege"] if _verwertbar(f)] or beleg["vertraege"][:1]
+    return beleg
+
+
+# Ziffern, die die Texterkennung typischerweise verwechselt (5↔6, 6↔8, 3↔8, 0↔8, 1↔7 …)
+_OCR_PAARE = {frozenset(p) for p in ("08", "06", "09", "38", "39", "56", "58", "68", "69", "89", "17", "14", "27", "35")}
+
+
+def _aehnlich(a: str, b: str) -> bool:
+    """Gleich lang, höchstens zwei abweichende Ziffern – und nur typische Verwechslungen der Texterkennung."""
+    if len(a) != len(b) or len(a) < 8:
+        return False
+    diff = [(x, y) for x, y in zip(a, b, strict=True) if x != y]
+    return 0 < len(diff) <= 2 and all(frozenset((x, y)) in _OCR_PAARE for x, y in diff)
+
+
+def geschwister(a: str, b: str) -> bool:
+    """„4711000 001“ und „4711000 003“: gleicher Stamm, eigene Endung – zwei Verträge, kein Lesefehler."""
+    ta = re.split(r"[ ./-]", str(a or "").strip())
+    tb = re.split(r"[ ./-]", str(b or "").strip())
+    return len(ta) > 1 and len(tb) > 1 and ta[:-1] == tb[:-1] and ta[-1] != tb[-1]
+
+
+def _verwertbar(f: dict[str, Any]) -> bool:
+    return bool(f.get("beitrag") is not None or f.get("werte") or f.get("teile") or f.get("fonds")
+                or f.get("ende") or f.get("beginn") or f.get("objekt"))
+
+
+def _produkt(text: str) -> str | None:
+    for muster, name in (
+        (r"\bboxflex\b", "BOXflex"),
+        (r"indexgarant", "SV Direktversicherung IndexGarant"),
+        (r"bav strategie plus", "bAV Strategie plus"),
+        (r"\bclip\b", "CLIP (fondsgebundene Lebensversicherung)"),
+        (r"mobil komfort", "mobil komfort"),
+    ):
+        if re.search(muster, text, re.IGNORECASE):
+            return name
+    return None
+
+
+_NICHT_RELEVANT = re.compile(
+    r"lohnabrechnung|lohnsteuerbescheinigung|meldebescheinigung|arbeitsunf[äa]hig|\brezept\b|bedienungsanleitung|"
+    r"glasfaser|stromversorger|gasversorger|mobilfunk|kreditkarte|bestellbest[äa]tigung|lieferschein|carwow|"
+    r"einspeisung|zahnarzt|arztbrief|befund|insolvenz|streitverk[üu]ndung|aeoi|facta|fatca|selbstauskunft",
+    re.IGNORECASE)
+_ARTEN_RELEVANT = {"uebersicht", "beitragsrechnung", "nachtrag", "police", "renteninfo", "anpassung", "kuendigung",
+                   "kontoauszug", "steuer"}
+
+
+def relevant(beleg: dict[str, Any], titel: str = "", text: str = "") -> bool:
+    """Gehört das Dokument zu Versicherungen/Vorsorge/Sparen? Lohnzettel, Rechnungen u. Ä. nicht."""
+    if not beleg.get("vertraege"):
+        return False
+    if beleg.get("art") == "uebersicht":
+        return True
+    kopf = (titel or "") + "\n" + str(text or "")[:600]
+    if _NICHT_RELEVANT.search(kopf):
+        return False
+    punkte = 0
+    if beleg.get("versicherer"):
+        punkte += 3
+    if beleg.get("art") in _ARTEN_RELEVANT:
+        punkte += 2
+    for f in beleg["vertraege"]:
+        if f.get("nummer"):
+            punkte += 1
+        if f.get("beitrag") is not None or f.get("werte") or f.get("teile") or f.get("fonds"):
+            punkte += 2
+            break
+    return punkte >= 5

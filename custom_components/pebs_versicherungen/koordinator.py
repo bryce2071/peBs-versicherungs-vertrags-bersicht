@@ -1,0 +1,545 @@
+"""Ablauf in Home Assistant: Dokumente holen, lesen, Verträge zusammenführen, prüfen, speichern, Entitäten melden."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import datetime as dt
+import logging
+import re
+import uuid
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import auslesen, diagramme, krypto, pruefung, quellen, steuern, vertraege, wissen
+from .const import (
+    CONF_DRIVE_ORDNER,
+    CONF_IMAP,
+    CONF_INTERVALL,
+    CONF_KINDER,
+    CONF_KRYPTO_BESTAND,
+    CONF_KRYPTO_KURS,
+    CONF_KRYPTO_WAEHRUNG,
+    CONF_PAPERLESS,
+    CONF_PAPERLESS_SUCHE,
+    CONF_PERSONEN,
+    CONF_SPARPLAN,
+    CONF_STEUERBERATER,
+    CONF_VERANLAGUNG,
+    CONF_VERDIENER,
+    CONF_WEBDAV,
+    CONF_WOHNEIGENTUM,
+    CONF_WOHNFLAECHE,
+    DOMAIN,
+    KRYPTO_PAUSE_S,
+    LESER_VERSION,
+    NAME,
+    REPO,
+    SIGNAL_NEU,
+    SPEICHER_VERSION,
+    STANDARD,
+    START_VERZOEGERUNG_S,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+LEER = {
+    "belege": {},  # Quelle:ID → {geaendert, leser, meta, relevant, beleg}
+    "kaeufe": {},  # Referenz → Krypto-Posten (aus Mails oder von Hand)
+    "mail_uids": [],
+    "eingaben": {"vertraege": {}, "manuell": [], "zuordnung": {}},
+    "antworten": {},
+    "freistellung": {},
+    "ertraege": {},
+    "befund_historie": {},
+    "verlauf": {},
+}
+HISTORIE_MAX = 400
+
+
+class Uebersicht:
+    """Hält Daten und Ergebnis der Integration und führt die Läufe aus."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.opt: dict[str, Any] = {**STANDARD, **(entry.data or {}), **(entry.options or {})}
+        self.speicher: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self.daten: dict[str, Any] = _leer()
+        self.ergebnis: dict[str, Any] = {}
+        self.status: dict[str, Any] = {"zustand": "startet", "letzter_lauf": None, "letzter_abruf": None,
+                                       "meldungen": [], "quellen": {}}
+        self._sperre = asyncio.Lock()
+        self._abmelden: list[Any] = []
+        self._krypto_timer: Any = None
+
+    # ------------------------------------------------------------------ Grundlagen
+
+    def geraet_info(self) -> DeviceInfo:
+        return DeviceInfo(identifiers={(DOMAIN, self.entry.entry_id)}, name=NAME, manufacturer="peBs",
+                          model="Versicherungen, Vorsorge, Steuern", sw_version=VERSION,
+                          entry_type=DeviceEntryType.SERVICE, configuration_url=REPO)
+
+    def _heute(self) -> str:
+        return dt_util.now().date().isoformat()
+
+    async def async_laden(self) -> None:
+        gespeichert = await self.speicher.async_load() or {}
+        daten = _leer()
+        for k, v in gespeichert.items():
+            if k in daten and isinstance(v, type(daten[k])):
+                daten[k] = v
+        for k, v in _leer()["eingaben"].items():
+            daten["eingaben"].setdefault(k, v)
+        self.daten = daten
+
+    async def async_speichern(self) -> None:
+        await self.speicher.async_save(self.daten)
+
+    async def async_start(self) -> None:
+        # Sofort aus den gespeicherten Belegen rechnen, Dokumente erst nach dem Start holen
+        await self.async_aktualisieren("Start", holen=False)
+        self._abmelden.append(async_call_later(self.hass, START_VERZOEGERUNG_S, self._zeitplan))
+        stunden = max(1, int(self.opt.get(CONF_INTERVALL) or 12))
+        self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, dt.timedelta(hours=stunden)))
+        krypto_entitaeten = [e for e in (self.opt.get(CONF_KRYPTO_BESTAND), self.opt.get(CONF_KRYPTO_KURS),
+                                         self.opt.get(CONF_KRYPTO_WAEHRUNG)) if e]
+        if krypto_entitaeten:
+            self._abmelden.append(async_track_state_change_event(self.hass, krypto_entitaeten, self._krypto_neu))
+
+    async def async_stop(self) -> None:
+        for ab in self._abmelden:
+            ab()
+        self._abmelden.clear()
+        if self._krypto_timer:
+            self._krypto_timer()
+            self._krypto_timer = None
+        await self.async_speichern()
+
+    async def _zeitplan(self, _jetzt: Any = None) -> None:
+        await self.async_aktualisieren("Zeitplan", holen=True)
+
+    @callback
+    def _krypto_neu(self, _event: Event) -> None:
+        """Neuer Krypto-Kurs/Bestand: gesammelt nach kurzer Pause neu rechnen (ohne Dokumente zu holen)."""
+        if self._krypto_timer:
+            return
+
+        async def _los(_jetzt: Any) -> None:
+            self._krypto_timer = None
+            await self.async_aktualisieren("Krypto-Kurs", holen=False, speichern=False)
+
+        self._krypto_timer = async_call_later(self.hass, KRYPTO_PAUSE_S, _los)
+
+    # ------------------------------------------------------------------ Lauf
+
+    async def async_aktualisieren(self, grund: str, holen: bool = True, speichern: bool = True) -> dict[str, Any]:
+        async with self._sperre:
+            meldungen: list[str] = []
+            if holen:
+                self.status["zustand"] = "holt"
+                async_dispatcher_send(self.hass, SIGNAL_NEU)
+                await self._holen(meldungen)
+                self.status["letzter_abruf"] = dt_util.now().isoformat(timespec="seconds")
+            else:
+                meldungen = list(self.status.get("meldungen") or [])
+            kontext = self._kontext()
+            # Schnappschuss: die Berechnung läuft im Executor, Dienste ändern die Daten im Event-Loop
+            schnappschuss = copy.deepcopy({k: self.daten[k] for k in ("belege", "kaeufe", "eingaben", "antworten",
+                                                                      "freistellung", "ertraege", "verlauf")})
+            try:
+                ergebnis = await self.hass.async_add_executor_job(self._berechnen, kontext, schnappschuss)
+            except Exception as err:  # noqa: BLE001 – ein Fehler in einer Regel soll die Integration nicht stoppen
+                _LOGGER.exception("Auswertung fehlgeschlagen")
+                meldungen.append(f"Auswertung fehlgeschlagen: {err}")
+                self.status.update({"zustand": "fehler", "meldungen": meldungen})
+                async_dispatcher_send(self.hass, SIGNAL_NEU)
+                return {"status": "fehler", "meldungen": meldungen}
+            self._historie(ergebnis)
+            self.ergebnis = ergebnis
+            self.status.update({"zustand": "fehler" if meldungen and not ergebnis["vertraege"] else "ok",
+                                "letzter_lauf": dt_util.now().isoformat(timespec="seconds"), "grund": grund,
+                                "meldungen": meldungen})
+            ergebnis["status"] = dict(self.status)
+            if speichern:
+                await self.async_speichern()
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+            return {"status": self.status["zustand"], "meldungen": meldungen,
+                    "vertraege": len(ergebnis["vertraege"]), "befunde_offen": sum(ergebnis["pruefung"]["anzahl"].values())}
+
+    def _namen(self) -> tuple[dict[str, str], dict[str, str]]:
+        """{Vorname: person.x} fürs Lesen und {person.x: Anzeigename}."""
+        lesen: dict[str, str] = {}
+        anzeige: dict[str, str] = {}
+        for pid in self.opt.get(CONF_PERSONEN) or []:
+            zustand = self.hass.states.get(pid)
+            name = str((zustand.attributes.get("friendly_name") if zustand else None) or pid.split(".")[-1])
+            anzeige[pid] = name
+            vorname = re.split(r"[\s_]+", name.strip())[0]
+            if len(vorname) >= 3:
+                lesen[vorname] = pid
+        return lesen, anzeige
+
+    def _zahl(self, entity_id: str | None) -> float | None:
+        if not entity_id:
+            return None
+        z = self.hass.states.get(entity_id)
+        if not z:
+            return None
+        m = re.search(r"-?\d+(?:\.\d+)?", str(z.state))
+        return float(m.group(0)) if m else None
+
+    def _kontext(self) -> dict[str, Any]:
+        """Alles aus Home Assistant, was die Berechnung braucht (im Event-Loop gelesen)."""
+        _lesen, anzeige = self._namen()
+        bestand = self._zahl(self.opt.get(CONF_KRYPTO_BESTAND))
+        kurs = self._zahl(self.opt.get(CONF_KRYPTO_KURS))
+        waehrung = self._zahl(self.opt.get(CONF_KRYPTO_WAEHRUNG))
+        kurs_eur = None
+        if kurs:
+            kurs_eur = kurs / waehrung if waehrung else kurs
+        return {"heute": self._heute(), "personen": anzeige, "krypto_bestand": bestand, "krypto_kurs_eur": kurs_eur,
+                "haushalt": {"veranlagung": self.opt.get(CONF_VERANLAGUNG) or "zusammen",
+                             "steuerberater": bool(self.opt.get(CONF_STEUERBERATER)),
+                             "wohnflaeche": float(self.opt.get(CONF_WOHNFLAECHE) or 0) or None,
+                             "wohneigentum": bool(self.opt.get(CONF_WOHNEIGENTUM)),
+                             "kinder": int(self.opt.get(CONF_KINDER) or 0),
+                             "verdiener": list(self.opt.get(CONF_VERDIENER) or [])},
+                "sparplan": float(self.opt.get(CONF_SPARPLAN) or 0)}
+
+    # ------------------------------------------------------------------ Holen
+
+    async def _holen(self, meldungen: list[str]) -> None:
+        lesen, _anzeige = self._namen()
+        await self._paperless(lesen, meldungen)
+        await self._drive(lesen, meldungen)
+        await self._mails(meldungen)
+
+    async def _beleg_lesen(self, meta: dict[str, Any], text: str, lesen: dict[str, str]) -> dict[str, Any]:
+        dok = {"id": meta["id"], "titel": meta.get("titel"), "datum": meta.get("datum"), "text": text,
+               "korrespondent": meta.get("korrespondent")}
+        beleg = await self.hass.async_add_executor_job(auslesen.beleg_lesen, dok, lesen)
+        relevant = auslesen.relevant(beleg, meta.get("titel") or "", text)
+        return {"geaendert": meta.get("geaendert"), "leser": LESER_VERSION, "meta": meta, "relevant": relevant,
+                "beleg": beleg if relevant else None}
+
+    async def _paperless(self, lesen: dict[str, str], meldungen: list[str]) -> None:
+        zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
+        if not zugang:
+            self.status["quellen"]["paperless"] = {"zustand": "nicht eingerichtet"}
+            return
+        try:
+            liste = await quellen.paperless_liste(self.hass, zugang, self.opt.get(CONF_PAPERLESS_SUCHE) or "")
+        except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+            meldungen.append(f"Paperless: {err}")
+            self.status["quellen"]["paperless"] = {"zustand": "fehler", "text": str(err)}
+            return
+        belege = self.daten["belege"]
+        neu = 0
+        gesehen = set()
+        for meta in liste:
+            schluessel = f"paperless:{meta['id']}"
+            gesehen.add(schluessel)
+            alt = belege.get(schluessel)
+            if alt and alt.get("geaendert") == meta["geaendert"] and alt.get("leser") == LESER_VERSION:
+                alt["meta"] = {**meta, "quelle": "paperless"}
+                continue
+            try:
+                text = await quellen.paperless_inhalt(self.hass, zugang, meta["id"])
+            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+                meldungen.append(f"Paperless-Dokument {meta['id']}: {err}")
+                continue
+            belege[schluessel] = await self._beleg_lesen({**meta, "quelle": "paperless"}, text, lesen)
+            neu += 1
+        for schluessel in [k for k in belege if k.startswith("paperless:") and k not in gesehen]:
+            belege.pop(schluessel)
+        self.status["quellen"]["paperless"] = {"zustand": "ok", "treffer": len(liste), "neu_gelesen": neu,
+                                               "relevant": sum(1 for k, b in belege.items()
+                                                               if k.startswith("paperless:") and b.get("relevant")),
+                                               "name": zugang.get("titel")}
+
+    async def _drive(self, lesen: dict[str, str], meldungen: list[str]) -> None:
+        zugang = quellen.webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV))
+        ordner = [o for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or "")) if o.strip()]
+        if not zugang or not ordner:
+            self.status["quellen"]["drive"] = {"zustand": "nicht eingerichtet"}
+            return
+        try:
+            dateien = await quellen.webdav_liste(self.hass, zugang, ordner)
+        except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+            meldungen.append(f"Synology Drive: {err}")
+            self.status["quellen"]["drive"] = {"zustand": "fehler", "text": str(err)}
+            return
+        belege = self.daten["belege"]
+        neu = 0
+        gesehen = set()
+        for d in dateien:
+            schluessel = f"drive:{d['pfad']}"
+            gesehen.add(schluessel)
+            stand = d.get("etag") or d.get("geaendert")
+            alt = belege.get(schluessel)
+            if alt and alt.get("geaendert") == stand and alt.get("leser") == LESER_VERSION:
+                continue
+            try:
+                text = await quellen.webdav_text(self.hass, zugang, d["pfad"])
+            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+                meldungen.append(f"Synology Drive {d['pfad']}: {err}")
+                continue
+            if not text.strip():
+                belege[schluessel] = {"geaendert": stand, "leser": LESER_VERSION, "relevant": False, "beleg": None,
+                                      "meta": {"id": d["pfad"], "titel": d["pfad"].rsplit("/", 1)[-1], "quelle": "drive",
+                                               "hinweis": "keine Textebene (Scan ohne Texterkennung)"}}
+                continue
+            datum = _datum_aus_http(d.get("geaendert"))
+            meta = {"id": d["pfad"], "titel": d["pfad"].rsplit("/", 1)[-1], "datum": datum, "geaendert": stand,
+                    "quelle": "drive", "url": None}
+            belege[schluessel] = await self._beleg_lesen(meta, text, lesen)
+            neu += 1
+        for schluessel in [k for k in belege if k.startswith("drive:") and k not in gesehen]:
+            belege.pop(schluessel)
+        self.status["quellen"]["drive"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
+                                           "name": zugang.get("titel")}
+
+    async def _mails(self, meldungen: list[str]) -> None:
+        zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))
+        if not zugang:
+            self.status["quellen"]["mail"] = {"zustand": "nicht eingerichtet"}
+            return
+        try:
+            erg = await self.hass.async_add_executor_job(quellen.mails_holen, zugang, self.daten["mail_uids"])
+        except Exception as err:  # noqa: BLE001 – IMAP wirft viele Fehlerarten
+            meldungen.append(f"Mails: {err}")
+            self.status["quellen"]["mail"] = {"zustand": "fehler", "text": str(err)}
+            return
+        neu = 0
+        for uid, m in erg["neu"].items():
+            posten = krypto.kaufmail_lesen(m["betreff"], m["text"], m["datum"])
+            if posten:
+                self.daten["kaeufe"][posten.get("referenz") or f"mail:{uid}"] = posten
+                neu += 1
+        self.daten["mail_uids"] = sorted(set(self.daten["mail_uids"]) | set(erg["neu"]), key=lambda u: int(u)
+                                         if str(u).isdigit() else 0)[-2000:]
+        self.status["quellen"]["mail"] = {"zustand": "ok", "treffer": len(erg["uids"]), "neu": neu,
+                                          "name": zugang.get("titel")}
+
+    # ------------------------------------------------------------------ Berechnen (Executor)
+
+    @staticmethod
+    def _berechnen(k: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
+        heute = k["heute"]
+        belege = []
+        for schluessel, eintrag in daten["belege"].items():
+            if not eintrag.get("relevant") or not eintrag.get("beleg"):
+                continue
+            meta = eintrag.get("meta") or {}
+            b = dict(eintrag["beleg"])
+            b.update({"quelle": meta.get("quelle") or schluessel.split(":", 1)[0], "id": meta.get("id"),
+                      "titel": meta.get("titel"), "url": meta.get("url"),
+                      "datum": b.get("datum") or meta.get("datum")})
+            belege.append(b)
+        eingaben = daten["eingaben"]
+        erg = vertraege.zusammenfuehren(belege, eingaben, heute)
+        vs = erg["vertraege"]
+        for v in vs:
+            v["personen_namen"] = [k["personen"].get(p, p.split(".")[-1]) for p in v.get("personen") or []]
+
+        # Krypto
+        kaeufe = list(daten["kaeufe"].values())
+        kr = None
+        if kaeufe or k["krypto_bestand"]:
+            sparplan = None
+            if k["sparplan"]:
+                sparplan = {"betrag_eur": k["sparplan"], "rhythmus": "monatlich"}
+            else:
+                raten = [p for p in kaeufe if p.get("sparplan") and p.get("gesamt_eur")]
+                if raten:
+                    sparplan = {"betrag_eur": sorted(raten, key=lambda p: str(p.get("zeit")))[-1]["gesamt_eur"],
+                                "rhythmus": "monatlich"}
+            kr = krypto.auswerten(kaeufe, k["krypto_bestand"], k["krypto_kurs_eur"], heute, sparplan)
+            kr["sparplan"] = sparplan
+            vs.append(_krypto_vertrag(kr, sparplan, eingaben.get("vertraege", {}).get("krypto") or {}))
+
+        st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute)
+        pr = pruefung.pruefen(vs, k["haushalt"], st, kr, daten["antworten"], heute)
+        dg = diagramme.berechnen(vs, kr, st, pr["befunde"], list(k["personen"]), heute)
+        return {
+            "version": VERSION, "stand": dt_util.now().isoformat(timespec="seconds"), "heute": heute,
+            "personen": [{"id": p, "name": n} for p, n in k["personen"].items()], "haushalt": k["haushalt"],
+            "kategorien": wissen.KATEGORIEN, "sparten": {s: w["name"] for s, w in wissen.SPARTEN.items()},
+            "vertraege": vs, "dokumente": erg["dokumente"], "pruefung": pr, "steuern": st, "krypto": kr,
+            "diagramme": dg, "verlauf": dict(sorted(daten["verlauf"].items())[-60:]),
+            "anlage_wissen": wissen.ANLAGE_WISSEN, "krypto_tipps": wissen.KRYPTO_TIPPS,
+            "quellen": {s: wissen.quelle(s) for s in wissen.Q}, "stand_wissen": wissen.STAND_WISSEN,
+            "eingaben": {"freistellung": daten["freistellung"], "ertraege": daten["ertraege"],
+                         "zuordnung": eingaben.get("zuordnung") or {}},
+        }
+
+    def _historie(self, ergebnis: dict[str, Any]) -> None:
+        """Befunde: erstmals/zuletzt gesehen; Monatsstand der Summen für den langen Verlauf."""
+        jetzt = self._heute()
+        hist = self.daten["befund_historie"]
+        aktuell = set()
+        for b in ergebnis["pruefung"]["befunde"]:
+            aktuell.add(b["id"])
+            h = hist.setdefault(b["id"], {"erstmals": jetzt})
+            h.update({"zuletzt": jetzt, "titel": b["titel"], "schwere": b["schwere"], "ersparnis": b.get("ersparnis"),
+                      "erledigt": None})
+            b["erstmals"] = h["erstmals"]
+        for bid, h in hist.items():
+            if bid not in aktuell and not h.get("erledigt"):
+                h["erledigt"] = jetzt
+        if len(hist) > HISTORIE_MAX:
+            for bid in sorted(hist, key=lambda i: hist[i].get("zuletzt") or "")[: len(hist) - HISTORIE_MAX]:
+                hist.pop(bid)
+        ergebnis["befund_verlauf"] = sorted(({"id": i, **h} for i, h in hist.items() if h.get("erledigt")),
+                                            key=lambda h: h.get("erledigt") or "", reverse=True)[:100]
+        s = ergebnis["diagramme"]["summen"]
+        self.daten["verlauf"][jetzt[:7]] = {
+            "jahresbeitraege": s["jahresbeitraege"], "je_kategorie": s["je_kategorie"],
+            "vermoegen": ergebnis["diagramme"]["vermoegen"]["summe"],
+            "sparpotenzial": ergebnis["pruefung"]["sparpotenzial"],
+            "befunde_offen": sum(ergebnis["pruefung"]["anzahl"].values()),
+        }
+        ergebnis["verlauf"] = dict(sorted(self.daten["verlauf"].items())[-60:])
+
+    # ------------------------------------------------------------------ Eingaben (Dienste)
+
+    async def async_vertrag_speichern(self, vid: str, felder: dict[str, Any]) -> dict[str, Any]:
+        e = self.daten["eingaben"]["vertraege"].setdefault(vid, {})
+        for k, v in felder.items():
+            if v is None or v == "":
+                e.pop(k, None)
+            else:
+                e[k] = v
+        if not e:
+            self.daten["eingaben"]["vertraege"].pop(vid, None)
+        manuell = next((m for m in self.daten["eingaben"]["manuell"] if m.get("id") == vid), None)
+        if manuell is not None:
+            manuell.update({k: v for k, v in felder.items() if v not in (None, "")})
+        await self.async_aktualisieren("Vertrag geändert", holen=False)
+        return {"vertrag": vid, "eingabe": self.daten["eingaben"]["vertraege"].get(vid)}
+
+    async def async_vertrag_anlegen(self, felder: dict[str, Any]) -> dict[str, Any]:
+        vid = "m_" + uuid.uuid4().hex[:10]
+        self.daten["eingaben"]["manuell"].append({"id": vid, **{k: v for k, v in felder.items() if v not in (None, "")}})
+        await self.async_aktualisieren("Vertrag angelegt", holen=False)
+        return {"vertrag": vid}
+
+    async def async_vertrag_loeschen(self, vid: str) -> dict[str, Any]:
+        manuell = self.daten["eingaben"]["manuell"]
+        vorher = len(manuell)
+        self.daten["eingaben"]["manuell"] = [m for m in manuell if m.get("id") != vid]
+        if len(self.daten["eingaben"]["manuell"]) == vorher:
+            # Vertrag aus Dokumenten: nur ausblenden (die Dokumente bleiben)
+            self.daten["eingaben"]["vertraege"].setdefault(vid, {})["ausgeblendet"] = True
+        else:
+            self.daten["eingaben"]["vertraege"].pop(vid, None)
+        await self.async_aktualisieren("Vertrag entfernt", holen=False)
+        return {"vertrag": vid, "entfernt": True}
+
+    async def async_dokument_zuordnen(self, dokument: str, vid: str | None) -> dict[str, Any]:
+        z = self.daten["eingaben"]["zuordnung"]
+        if vid:
+            z[dokument] = vid
+        else:
+            z.pop(dokument, None)
+        await self.async_aktualisieren("Dokument zugeordnet", holen=False)
+        return {"dokument": dokument, "vertrag": z.get(dokument)}
+
+    async def async_beantworten(self, befund_id: str, antwort: str, notiz: str | None) -> dict[str, Any]:
+        antworten = self.daten["antworten"]
+        if antwort == "zuruecksetzen":
+            antworten.pop(befund_id, None)
+        else:
+            alt = antworten.get(befund_id) or {}
+            antworten[befund_id] = {"art": antwort if antwort != "notiz" else (alt.get("art") or "notiz"),
+                                    "notiz": notiz if notiz is not None else alt.get("notiz", ""),
+                                    "zeit": dt_util.now().isoformat(timespec="seconds")}
+        await self.async_aktualisieren(f"Antwort {antwort}", holen=False)
+        return {"befund_id": befund_id, "antwort": antworten.get(befund_id)}
+
+    async def async_freistellung(self, bank: str, betrag: float | None, seit: str | None, fuer: str | None,
+                                 loeschen: bool) -> dict[str, Any]:
+        schluessel = re.sub(r"[^a-z0-9]+", "_", bank.lower()).strip("_") or "bank"
+        if loeschen:
+            self.daten["freistellung"].pop(schluessel, None)
+        else:
+            self.daten["freistellung"][schluessel] = {"bank": bank, "betrag": float(betrag or 0), "seit": seit,
+                                                      "fuer": fuer}
+        await self.async_aktualisieren("Freistellungsauftrag", holen=False)
+        return {"freistellung": self.daten["freistellung"]}
+
+    async def async_ertrag(self, bank: str, jahr: int, betrag: float | None) -> dict[str, Any]:
+        schluessel = re.sub(r"[^a-z0-9]+", "_", bank.lower()).strip("_") or "bank"
+        j = self.daten["ertraege"].setdefault(str(jahr), {})
+        if betrag is None:
+            j.pop(schluessel, None)
+        else:
+            j[schluessel] = float(betrag)
+        await self.async_aktualisieren("Kapitalertrag", holen=False)
+        return {"ertraege": self.daten["ertraege"]}
+
+    async def async_kauf(self, posten: dict[str, Any], loeschen: str | None) -> dict[str, Any]:
+        if loeschen:
+            self.daten["kaeufe"].pop(loeschen, None)
+        else:
+            ref = posten.get("referenz") or "hand_" + uuid.uuid4().hex[:8]
+            self.daten["kaeufe"][ref] = {**posten, "referenz": ref, "quelle": "hand"}
+        await self.async_aktualisieren("Krypto-Posten", holen=False)
+        return {"posten": len(self.daten["kaeufe"])}
+
+    async def async_probelauf(self, text: str, titel: str) -> dict[str, Any]:
+        lesen, _ = self._namen()
+        beleg = await self.hass.async_add_executor_job(
+            auslesen.beleg_lesen, {"id": "probe", "titel": titel, "datum": self._heute(), "text": text}, lesen)
+        return {"beleg": beleg, "relevant": auslesen.relevant(beleg, titel, text)}
+
+
+def _leer() -> dict[str, Any]:
+    return copy.deepcopy(LEER)
+
+
+def _datum_aus_http(wert: str | None) -> str | None:
+    if not wert:
+        return None
+    try:
+        from email.utils import parsedate_to_datetime  # noqa: PLC0415
+
+        return parsedate_to_datetime(wert).date().isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
+def _krypto_vertrag(kr: dict[str, Any], sparplan: dict[str, Any] | None, eingabe: dict[str, Any]) -> dict[str, Any]:
+    """Krypto als Sparvertrag in der Übersicht (Sparrate, Wert, investiert)."""
+    beitrag = sparplan["betrag_eur"] if sparplan else None
+    jb = round(beitrag * 12, 2) if beitrag else None
+    erster = min((p["datum"] for p in kr.get("posten") or []), default=None)
+    v = {
+        "id": "krypto", "schluessel": "krypto", "nummer": "", "nummern": [], "versicherer": "Coinbase",
+        "vermittler": None, "produkt": f"{kr.get('waehrung', 'BTC')}-Sparplan" if beitrag else kr.get("waehrung", "BTC"),
+        "sparten": ["krypto"], "hauptsparte": "krypto", "kategorie": "vorsorge", "art": "sparen",
+        "personen": list(eingabe.get("personen") or []), "objekt": None, "quelle": "krypto", "bausteine": [],
+        "umfang": [], "sb": None, "summe": None, "wohnflaeche": None, "fonds": [], "arbeitgeber": False,
+        "beitrag": beitrag, "zahlweise": "monatlich" if beitrag else None, "jahresbeitrag": jb,
+        "jahresbeitrag_laufend": jb or 0.0, "beitrag_stand": None, "verlauf": [], "aenderungen": [],
+        "beginn": erster, "ablauf": None, "hauptfaelligkeit": None, "ende": None,
+        "werte": {"wert": kr.get("wert_eur"), "investiert": kr.get("investiert_eur"), "gewinn": kr.get("gewinn_eur")},
+        "werte_verlauf": {}, "status": "aktiv" if (kr.get("bestand") or 0) > 0 else "beendet", "dokumente": [],
+        "name": f"{kr.get('waehrung', 'BTC')} bei Coinbase", "kuendigung_monate": 0, "naechste_faelligkeit": None,
+        "kuendigen_bis": None,
+    }
+    if jb and erster:
+        v["verlauf"] = [{"datum": erster, "jahresbeitrag": jb, "beitrag": beitrag, "zahlweise": "monatlich",
+                         "dokument": None, "art": "krypto"}]
+    if eingabe.get("name"):
+        v["name"] = eingabe["name"]
+    return v
