@@ -38,7 +38,7 @@
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
           "paperless_suche": "Volltextsuche; gefundene Dokumente werden gelesen und nur Versicherungs-/Vorsorgeunterlagen ausgewertet.",
           "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
-          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = nicht verwenden.",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = passende Ordner automatisch suchen (Namen wie Versicherung, Verträge, Vorsorge, Bank, Steuer).",
           "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Kauf-/Verkaufsbestätigungen von Coinbase, nichts wird verändert.",
           "intervall_stunden": "Stunden zwischen zwei Abrufen."
         }
@@ -110,7 +110,7 @@
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (Token wird nicht kopiert).",
           "paperless_suche": "Volltextsuche; gefundene Dokumente werden gelesen und nur Versicherungs-/Vorsorgeunterlagen ausgewertet.",
           "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
-          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = nicht verwenden.",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Versicherungen. Leer = passende Ordner automatisch suchen (Namen wie Versicherung, Verträge, Vorsorge, Bank, Steuer).",
           "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Kauf-/Verkaufsbestätigungen von Coinbase, nichts wird verändert.",
           "intervall_stunden": "Stunden zwischen zwei Abrufen."
         }

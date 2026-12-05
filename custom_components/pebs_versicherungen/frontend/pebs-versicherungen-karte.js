@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -808,7 +808,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${optionen.replace(`value="${esc(gewaehlt)}"`, `value="${esc(gewaehlt)}" selected`)}</select><button class="knopf flach" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}">übernehmen</button></div></div>`;
     }).join("");
     const q = d.status?.quellen || {};
-    const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
+    const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
     return `<ul class="klein">${quellen}</ul><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet. Falsch zugeordnet? Hier einem Vertrag zuordnen oder ignorieren.</div><div class="dokumente">${zeilen}</div>`;
   }
 

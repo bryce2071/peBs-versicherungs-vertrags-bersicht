@@ -80,31 +80,60 @@ async def _json(session: Any, url: str, kopf: dict[str, str], params: dict[str, 
             return await antwort.json(content_type=None)
 
 
+# Titel, Korrespondent oder Dokumenttyp, die auf Verträge hindeuten (ergänzt die Volltextsuche)
+META_MUSTER = re.compile(
+    r"versicher|police|beitrag|bauspar|rente|vorsorge|altersversorg|kontoauszug|depot|tagesgeld|festgeld|coinbase|"
+    r"steuerbescheinigung|freistellung|\baxa\b|allianz|generali|sparkassenvers|\bbhw\b|roland|\bhuk|\bergo\b|debeka|"
+    r"\bdevk\b|signal iduna|gothaer|zurich|barmenia|hansemerkur|\bdkv\b|provinzial|\bvhv\b|\barag\b|n[üu]rnberger|"
+    r"continentale|swiss ?life|canada ?life|cosmos|hannoversche|\blbs\b|w[üu]stenrot|schw[äa]bisch hall",
+    re.IGNORECASE)
+_FELDER = "id,title,created,modified,correspondent,document_type"
+
+
 async def paperless_liste(hass: HomeAssistant, zugang: dict[str, Any], suche: str) -> list[dict[str, Any]]:
-    """Treffer der Volltextsuche (ohne Inhalt): id, title, created, modified, correspondent, document_type."""
+    """Kandidaten (ohne Inhalt): Treffer der Volltextsuche plus Dokumente, deren Titel, Korrespondent oder
+    Dokumenttyp auf Verträge hindeutet."""
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
     kopf = {"Authorization": f"Token {zugang['token']}", "Accept": "application/json"}
     namen: dict[str, dict[int, str]] = {}
     for art in ("correspondents", "document_types"):
         daten = await _json(session, f"{zugang['url']}/api/{art}/", kopf, {"page_size": 1000})
         namen[art] = {int(x["id"]): str(x.get("name") or "") for x in (daten or {}).get("results") or []}
-    aus: list[dict[str, Any]] = []
-    url: str | None = f"{zugang['url']}/api/documents/"
-    params: dict[str, Any] | None = {"query": suche, "page_size": PAPERLESS_SEITE,
-                                     "fields": "id,title,created,modified,correspondent,document_type"}
-    while url and len(aus) < PAPERLESS_MAX:
-        daten = await _json(session, url, kopf, params)
-        for x in (daten or {}).get("results") or []:
-            aus.append({
-                "id": int(x["id"]), "titel": str(x.get("title") or ""), "datum": str(x.get("created") or "")[:10],
-                "geaendert": str(x.get("modified") or ""),
-                "korrespondent": namen["correspondents"].get(x.get("correspondent") or -1),
-                "typ": namen["document_types"].get(x.get("document_type") or -1),
-                "url": f"{zugang['url']}/documents/{x['id']}/details",
-            })
-        url = (daten or {}).get("next")
-        params = None  # „next“ enthält schon alle Parameter
-    return aus
+
+    def eintrag(x: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": int(x["id"]), "titel": str(x.get("title") or ""), "datum": str(x.get("created") or "")[:10],
+            "geaendert": str(x.get("modified") or ""),
+            "korrespondent": namen["correspondents"].get(x.get("correspondent") or -1),
+            "typ": namen["document_types"].get(x.get("document_type") or -1),
+            "url": f"{zugang['url']}/documents/{x['id']}/details",
+        }
+
+    async def seiten(params: dict[str, Any]) -> list[dict[str, Any]]:
+        aus: list[dict[str, Any]] = []
+        url: str | None = f"{zugang['url']}/api/documents/"
+        p: dict[str, Any] | None = {**params, "page_size": PAPERLESS_SEITE, "fields": _FELDER}
+        while url and len(aus) < PAPERLESS_MAX * 2:
+            daten = await _json(session, url, kopf, p)
+            aus += [eintrag(x) for x in (daten or {}).get("results") or []]
+            url = (daten or {}).get("next")
+            p = None  # „next“ enthält schon alle Parameter
+        return aus
+
+    gefunden: dict[int, dict[str, Any]] = {}
+    if suche.strip():
+        try:
+            for d in await seiten({"query": suche}):
+                gefunden[d["id"]] = d
+        except QuellenFehler as err:
+            if "Zugang" in str(err):
+                raise
+            _LOGGER.warning("Paperless-Suche fehlgeschlagen (%s) – es zählen nur Titel/Korrespondent/Typ", err)
+    for d in await seiten({"ordering": "-modified"}):
+        if d["id"] not in gefunden and META_MUSTER.search(" ".join(str(d.get(k) or "") for k in
+                                                                   ("titel", "korrespondent", "typ"))):
+            gefunden[d["id"]] = d
+    return sorted(gefunden.values(), key=lambda d: d["geaendert"], reverse=True)[:PAPERLESS_MAX]
 
 
 async def paperless_inhalt(hass: HomeAssistant, zugang: dict[str, Any], dok_id: int) -> str:
@@ -117,7 +146,7 @@ async def paperless_inhalt(hass: HomeAssistant, zugang: dict[str, Any], dok_id: 
 # ---------------------------------------------------------------- Synology Drive über WebDAV
 
 def webdav_zugang(hass: HomeAssistant, wahl: str | None) -> dict[str, Any] | None:
-    if not wahl or wahl == KEIN:
+    if wahl == KEIN:
         return None
     e = _eintrag(hass, WEBDAV_DOMAIN, wahl)
     if not e:
@@ -191,6 +220,59 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
             elif e["pfad"].lower().endswith(DRIVE_ENDUNGEN) and 0 < e["groesse"] <= 15 * 1024 * 1024:
                 dateien.append(e)
     return dateien
+
+
+# Ordnernamen, unter denen Verträge typischerweise liegen
+ORDNER_MUSTER = re.compile(r"versicher|vertr[aä]g|vorsorge|police|rente|bauspar|steuer|finanz|geldanlage|depot|"
+                           r"krypto|coinbase|bank|sparen", re.IGNORECASE)
+ORDNER_START = ("/home/Drive", "/home", "")
+
+
+async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_abfragen: int = 80) -> list[str]:
+    """Ordner mit passenden Namen suchen (Synology Drive: „Meine Dateien“ liegt unter /home/Drive)."""
+    import aiohttp  # noqa: PLC0415
+
+    session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
+    auth = aiohttp.BasicAuth(zugang["user"], zugang["pw"])
+    basis = urlsplit(zugang["url"])
+    wurzel = basis.path.rstrip("/")
+    koerper = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>')
+    gefunden: list[str] = []
+    gesehen: set[str] = set()
+    abfragen = 0
+    for start in ORDNER_START:
+        offen = [(wurzel + start, 0)]
+        while offen and abfragen < max_abfragen:
+            pfad, tiefe = offen.pop(0)
+            if pfad in gesehen:
+                continue
+            gesehen.add(pfad)
+            abfragen += 1
+            url = f"{basis.scheme}://{basis.netloc}{quote(pfad + '/')}"
+            try:
+                async with asyncio.timeout(ZEITLIMIT_S):
+                    async with session.request("PROPFIND", url, auth=auth, data=koerper,
+                                               headers={"Depth": "1", "Content-Type": "application/xml"}) as antwort:
+                        if antwort.status >= 400:
+                            continue
+                        text = await antwort.text()
+            except (TimeoutError, aiohttp.ClientError):
+                continue
+            for e in _propfind_lesen(text):
+                kind = e["pfad"].rstrip("/")
+                if not e["ordner"] or kind == pfad.rstrip("/") or kind in gesehen:
+                    continue
+                name = kind.rsplit("/", 1)[-1]
+                if name.startswith(("#", ".", "@")):
+                    continue
+                if ORDNER_MUSTER.search(name):
+                    if not any(kind.startswith(g + "/") or kind == g for g in gefunden):
+                        gefunden.append(kind[len(wurzel):] if wurzel and kind.startswith(wurzel) else kind)
+                elif tiefe + 1 < 3:
+                    offen.append((kind, tiefe + 1))
+        if gefunden:
+            break
+    return gefunden[:12]
 
 
 async def webdav_text(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> str:

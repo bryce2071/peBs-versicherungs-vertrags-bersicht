@@ -186,6 +186,8 @@ def auswerten(kaeufe: list[dict[str, Any]], bestand: float | None, kurs_eur: flo
 
     kaeufe_nur = [p for p in posten if p["art"] == "kauf"]
     investiert = summe_von(kaeufe_nur, "kosten_eur")
+    # Bestand ohne Kaufbeleg (z. B. Mails noch nicht gelesen): Wert ja, Gewinn und Haltefrist unbekannt
+    ohne_beleg = round(max(0.0, (bestand or 0) - sum(p["menge"] for p in aktiv)), 8) if bestand is not None else 0.0
     gebuehren = summe_von(kaeufe_nur, "gebuehr_eur")
     frei = [p for p in aktiv if p["steuerfrei"]]
     gebunden = [p for p in aktiv if not p["steuerfrei"]]
@@ -193,7 +195,8 @@ def auswerten(kaeufe: list[dict[str, Any]], bestand: float | None, kurs_eur: flo
         "waehrung": waehrung, "posten": posten, "bestand": bestand if bestand is not None else round(summe, 8),
         "kurs_eur": kurs_eur, "investiert_eur": investiert, "gebuehren_eur": gebuehren,
         "gebuehren_prozent": round(gebuehren / investiert * 100, 2) if investiert else None,
-        "wert_eur": summe_von(aktiv, "wert_eur") if kurs_eur else None,
+        "wert_eur": round(summe_von(aktiv, "wert_eur") + ohne_beleg * kurs_eur, 2) if kurs_eur else None,
+        "ohne_beleg_menge": ohne_beleg,
         "kosten_bestand_eur": summe_von(aktiv, "kosten_rest_eur"),
         "steuerfrei_menge": round(sum(p["menge"] for p in frei), 8),
         "steuerfrei_wert_eur": summe_von(frei, "wert_eur") if kurs_eur else None,
@@ -202,8 +205,8 @@ def auswerten(kaeufe: list[dict[str, Any]], bestand: float | None, kurs_eur: flo
         "gebunden_gewinn_eur": summe_von(gebunden, "gewinn_eur") if kurs_eur else None,
         "hinweise": hinweise,
     }
-    if kurs_eur:
-        ergebnis["gewinn_eur"] = round(ergebnis["wert_eur"] - ergebnis["kosten_bestand_eur"], 2)
+    if kurs_eur and aktiv:
+        ergebnis["gewinn_eur"] = round(summe_von(aktiv, "wert_eur") - ergebnis["kosten_bestand_eur"], 2)
         ergebnis["gewinn_prozent"] = round(ergebnis["gewinn_eur"] / ergebnis["kosten_bestand_eur"] * 100, 1) \
             if ergebnis["kosten_bestand_eur"] else None
         # Gewinn bzw. Verlust, wenn heute alles verkauft würde – nur der Teil innerhalb der Haltefrist zählt steuerlich

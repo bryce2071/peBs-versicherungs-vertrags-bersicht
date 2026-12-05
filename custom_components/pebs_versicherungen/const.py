@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -40,7 +40,15 @@ CONF_INTERVALL = "intervall_stunden"
 
 KEIN = "keiner"
 VERANLAGUNGEN = ("zusammen", "einzeln")
+# Volltextsuche (Whoosh): Platzhalter vorn und hinten, damit auch Zusammensetzungen wie „Krankenversicherung“
+# oder „Versicherungsübersicht“ gefunden werden
 PAPERLESS_SUCHE = (
+    "versicher* OR *versicherung OR beitrag* OR police OR nachtrag OR bauspar* OR *rente OR rente* OR vorsorge* OR "
+    "altersversorgung OR standmitteilung OR jahressteuerbescheinigung OR freistellungsauftrag OR tagesgeld OR "
+    "festgeld OR depot* OR kontoauszug OR coinbase"
+)
+# Frühere Standardsuche (Version 1.0.0/1.0.1) – wird automatisch durch die neue ersetzt
+PAPERLESS_SUCHE_ALT = (
     "versicherung OR versicherungsschein OR beitragsrechnung OR police OR nachtrag OR bauspar* OR "
     "renteninformation OR rentenversicherung OR direktversicherung OR lebensversicherung OR altersversorgung OR "
     "standmitteilung OR jahressteuerbescheinigung OR freistellungsauftrag OR tagesgeld OR festgeld OR depot OR "

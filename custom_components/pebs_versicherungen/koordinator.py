@@ -41,6 +41,8 @@ from .const import (
     KRYPTO_PAUSE_S,
     LESER_VERSION,
     NAME,
+    PAPERLESS_SUCHE,
+    PAPERLESS_SUCHE_ALT,
     REPO,
     SIGNAL_NEU,
     SPEICHER_VERSION,
@@ -61,6 +63,7 @@ LEER = {
     "ertraege": {},
     "befund_historie": {},
     "verlauf": {},
+    "drive_gefunden": {},
 }
 HISTORIE_MAX = 400
 
@@ -72,6 +75,8 @@ class Uebersicht:
         self.hass = hass
         self.entry = entry
         self.opt: dict[str, Any] = {**STANDARD, **(entry.data or {}), **(entry.options or {})}
+        if self.opt.get(CONF_PAPERLESS_SUCHE) == PAPERLESS_SUCHE_ALT:
+            self.opt[CONF_PAPERLESS_SUCHE] = PAPERLESS_SUCHE
         self.speicher: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.daten: dict[str, Any] = _leer()
         self.ergebnis: dict[str, Any] = {}
@@ -268,10 +273,28 @@ class Uebersicht:
 
     async def _drive(self, lesen: dict[str, str], meldungen: list[str]) -> None:
         zugang = quellen.webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV))
-        ordner = [o for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or "")) if o.strip()]
-        if not zugang or not ordner:
+        if not zugang:
             self.status["quellen"]["drive"] = {"zustand": "nicht eingerichtet"}
             return
+        ordner = [o.strip() for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or "")) if o.strip()]
+        automatisch = False
+        if not ordner:
+            # Keine Ordner angegeben: passende Ordner suchen (wöchentlich neu)
+            gemerkt = self.daten.get("drive_gefunden") or {}
+            if gemerkt.get("zeit") and gemerkt["zeit"] > (dt_util.now() - dt.timedelta(days=7)).isoformat():
+                ordner = list(gemerkt.get("ordner") or [])
+            else:
+                try:
+                    ordner = await quellen.webdav_ordner_finden(self.hass, zugang)
+                except Exception as err:  # noqa: BLE001 – Suche ist ein Komfort, kein Muss
+                    meldungen.append(f"Synology Drive: Ordnersuche fehlgeschlagen ({err})")
+                    ordner = []
+                self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"), "ordner": ordner}
+            automatisch = True
+            if not ordner:
+                self.status["quellen"]["drive"] = {"zustand": "keine passenden Ordner gefunden",
+                                                   "name": zugang.get("titel")}
+                return
         try:
             dateien = await quellen.webdav_liste(self.hass, zugang, ordner)
         except (quellen.QuellenFehler, TimeoutError, OSError) as err:
@@ -306,7 +329,9 @@ class Uebersicht:
         for schluessel in [k for k in belege if k.startswith("drive:") and k not in gesehen]:
             belege.pop(schluessel)
         self.status["quellen"]["drive"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
-                                           "name": zugang.get("titel")}
+                                           "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch,
+                                           "relevant": sum(1 for k, b in belege.items()
+                                                           if k.startswith("drive:") and b.get("relevant"))}
 
     async def _mails(self, meldungen: list[str]) -> None:
         zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))
