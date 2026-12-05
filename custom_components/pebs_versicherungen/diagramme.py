@@ -158,7 +158,7 @@ def vermoegen(vertraege: list[dict[str, Any]], krypto: dict[str, Any] | None) ->
     """Werte von Vorsorge- und Sparverträgen (Rückkaufswert, Guthaben, Krypto)."""
     posten = []
     for v in vertraege:
-        if v.get("status") == "beendet" or v.get("ausgeblendet") or v.get("quelle") == "krypto":
+        if v.get("status") in ("beendet", "unbestaetigt") or v.get("ausgeblendet") or v.get("quelle") == "krypto":
             continue
         w = v.get("werte") or {}
         wert = None

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -15,7 +15,7 @@ KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 SIGNAL_NEU = f"{DOMAIN}_neu"
 SPEICHER_VERSION = 1
 # Ändert sich das Auslesen, werden alle Dokumente neu gelesen
-LESER_VERSION = 3
+LESER_VERSION = 4
 START_VERZOEGERUNG_S = 90
 KRYPTO_PAUSE_S = 30  # neue Krypto-Werte: so lange auf weitere warten, dann neu rechnen
 

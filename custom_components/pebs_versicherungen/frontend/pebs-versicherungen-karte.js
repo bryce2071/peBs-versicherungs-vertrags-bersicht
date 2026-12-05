@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.0.2";
+const VERSION = "1.0.3";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -215,6 +215,16 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (a === "zuordnen") {
       const sel = this.shadowRoot.querySelector(`select[data-dok="${CSS.escape(el.dataset.dok)}"]`);
       return this._dienst("dokument_zuordnen", { dokument: el.dataset.dok, vertrag_id: sel?.value || "" });
+    }
+    if (a === "antrag-zuordnen") {
+      // Dokumente eines nur aus Angebot/Antrag bekannten Vertrags dem vermuteten Vertrag zuordnen
+      const v = (this._d?.vertraege || []).find((x) => x.id === el.dataset.id);
+      const doks = (v?.dokumente || []).map((d) => d.schluessel);
+      for (const [i, dok] of doks.entries()) {
+        if (!(await this._dienst("dokument_zuordnen", { dokument: dok, vertrag_id: el.dataset.ziel }, i === doks.length - 1))) return false;
+      }
+      this._meldung("Zugeordnet.");
+      return true;
     }
     if (a === "loeschen-vertrag") {
       if (!confirm("Vertrag entfernen bzw. ausblenden?")) return;
@@ -522,7 +532,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${zeile("Beginn", v.beginn ? datum(v.beginn) : "")}
       ${zeile("Ablauf", v.ablauf ? datum(v.ablauf) : "")}
       ${zeile("Hauptfälligkeit", v.hauptfaelligkeit ? `${esc(v.hauptfaelligkeit.slice(3))}.${esc(v.hauptfaelligkeit.slice(0, 2))}.${v.hauptfaelligkeit_abgeleitet ? " <small>(aus dem Beginn abgeleitet)</small>" : ""}` : "")}
-      ${zeile("Kündigen bis", v.kuendigen_bis ? `${datum(v.kuendigen_bis)} <small>(${v.kuendigung_monate} Monat(e) vor ${datum(v.naechste_faelligkeit)})</small>` : "")}
+      ${zeile("Kündigen bis", v.kuendigen_bis ? `${datum(v.kuendigen_bis)} <small>(${v.kuendigung_monate} Monat(e) vor ${datum(v.naechste_faelligkeit)}${v.mindestlaufzeit ? ", feste Laufzeit – vorher nur Sonderkündigung" : ""})</small>` : "")}
       ${zeile("Sonderkündigung", v.sonderkuendigung ? `${esc(v.sonderkuendigung.grund)}<br><small>Frist ab Zugang (ca. ${datum(v.sonderkuendigung.zugang_ca)}): bis ca. ${datum(v.sonderkuendigung.frist_bis)}</small>` : "")}
       ${zeile("Künftiger Beitrag", v.kuenftig ? `${eur(v.kuenftig.jahresbeitrag)}/Jahr ab ${datum(v.kuenftig.datum)}` : "")}
       ${zeile("Selbstbeteiligung", v.sb !== null && v.sb !== undefined ? eur0(v.sb) : "")}
@@ -532,6 +542,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${werteZeilen}
       ${zeile("Stand der Werte", werte.stand ? datum(werte.stand) : "")}
       ${zeile("Status", v.hinweis_status ? esc(v.hinweis_status) : "")}
+      ${zeile("Vermutlich", v.vermutlich_zu ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vermutlich_zu)}">${esc(this._vertragName(v.vermutlich_zu))}</a> <button class="knopf flach" data-aktion="antrag-zuordnen" data-id="${esc(v.id)}" data-ziel="${esc(v.vermutlich_zu)}">Dokumente dort zuordnen</button>` : "")}
       ${zeile("Notiz", esc(v.notiz || ""))}
       ${zeile("Vorgänger", v.vorgaenger ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vorgaenger)}">${esc(this._vertragName(v.vorgaenger))}</a>` : "")}
       ${zeile("Nachfolger", v.nachfolger ? `<a data-aktion="zu-vertrag" data-id="${esc(v.nachfolger)}">${esc(this._vertragName(v.nachfolger))}</a>` : "")}

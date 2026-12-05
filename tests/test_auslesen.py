@@ -111,3 +111,45 @@ def test_nicht_relevant():
     b = auslesen.beleg_lesen({"id": 6, "titel": "Lohnabrechnung Mai", "datum": "2026-05-31",
                               "text": "Lohnabrechnung\nKrankenversicherung 300,00\nRentenversicherung 400,00"}, NAMEN)
     assert not auslesen.relevant(b, "Lohnabrechnung Mai", "Lohnabrechnung")
+
+
+GIROKONTO = """Musterbank eG
+Kontoauszug Nr. 12/2026 Girokonto IBAN DE00 0000 0000 0000 0000 00
+Buchungstag Wert Vorgang Betrag
+01.12. 01.12. Lastschrift Beispiel Versicherung AG Unfallversicherung Vertrag Nr. 98765432101 -25,00
+02.12. 02.12. Gutschrift Gehalt 2.000,00
+Alter Kontostand 1.000,00 Neuer Kontostand 2.975,00"""
+
+
+def test_kontoauszug_der_bank_ist_kein_vertrag():
+    titel = "4711_2026_Nr.012_Kontoauszug_vom_2026.12.31.pdf"
+    b = auslesen.beleg_lesen({"id": 7, "titel": titel, "datum": "2026-12-31", "text": GIROKONTO}, NAMEN)
+    assert b["art"] == "bankauszug" and b["vertraege"] == []
+    assert not auslesen.relevant(b, titel, GIROKONTO)
+    # Jahreskontoauszug eines Bausparvertrags bleibt ein Vertragsdokument
+    bauspar = "Jahreskontoauszug 2025\nBausparvertrag Nr. 1234567801\nGutschrift Sparrate 50,00\nKontostand 1.234,00"
+    assert auslesen.dokument_art("Bausparvertrag Jahreskontoauszug", bauspar) == "kontoauszug"
+
+
+def test_angebot_und_antrag():
+    assert auslesen.dokument_art("Muster_12345678_DV_Antragsunterlagen_signed.pdf", "Versicherungsschein folgt") \
+        == "angebot"
+    assert auslesen.dokument_art("Versicherungsschein zum Antrag vom 01.02.2022", "") == "police"
+    # „beantragt“ ist kein Antrag
+    assert auslesen.dokument_art("Schreiben", "Wie von Ihnen beantragt, senden wir Ihnen Unterlagen.") == "sonstiges"
+    text = ("Ihre nächsten Schritte: 1. Antrag unterschreiben.\nMit diesem Änderungsantrag wird der Beitrag erhöht.\n"
+            "Seite 2 unseres Schreibens zur Versicherung Nr. 1.2 345 678.90\nBetriebliche Altersversorgung\n"
+            "Tariflicher Monatsbeitrag 30,00 €")
+    b = auslesen.beleg_lesen({"id": 8, "titel": "Brief der Versicherung", "datum": "2026-03-01", "text": text}, NAMEN)
+    assert b["art"] == "angebot" and b["bestand"]
+
+
+def test_produkt_passt_zur_sparte():
+    assert auslesen._produkt("Ihr BOXflex-Paket\nKfz-Versicherung", ["kfz"]) is None
+    assert auslesen._produkt("Ihr BOXflex-Paket\nHausrat", ["hausrat"]) == "BOXflex"
+    assert auslesen._produkt("Tarif mobil komfort", ["kfz"]) == "mobil komfort"
+
+
+def test_schadennummer_ist_keine_vertragsnummer():
+    assert auslesen.nummern("Schaden-Nr. 12345678901 vom 01.02.2026") == []
+    assert auslesen.nummern("Versicherungs-Nr. 12345678901") == [(0, "12345678901")]

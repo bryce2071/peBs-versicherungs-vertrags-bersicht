@@ -66,3 +66,45 @@ def test_eingaben_gehen_vor():
 def test_plus_monate():
     assert vertraege.plus_monate("2026-01-31", 1) == "2026-02-28"
     assert vertraege.plus_monate("2027-01-01", -1) == "2026-12-01"
+
+
+def test_feste_laufzeit_verschiebt_kuendigung():
+    vid = vertraege.vertrag_id("nr:11122233344")
+    e = {"vertraege": {vid: {"ablauf": "2029-06-01", "hauptfaelligkeit": "06-01", "kuendigung_monate": 3}}}
+    erg = vertraege.zusammenfuehren(_belege(), e, HEUTE)
+    v = next(v for v in erg["vertraege"] if v["id"] == vid)
+    assert v["naechste_faelligkeit"] == "2029-06-01" and v["kuendigen_bis"] == "2029-03-01" and v["mindestlaufzeit"]
+
+
+def test_nur_antrag_ist_unbestaetigt():
+    belege = [
+        _beleg(10, "2022-03-19", "angebot", [
+            {"nummer": "55500011", "sparten": ["bav", "bu"], "beitrag": 300.0, "zahlweise": "monatlich",
+             "beginn": "2021-11-01", "versicherer": "Beispiel Leben"}], versicherer="Beispiel Leben"),
+        _beleg(11, "2026-08-01", "renteninfo", [
+            {"nummer": "900800700", "sparten": ["bav"], "beitrag": 322.0, "zahlweise": "monatlich",
+             "versicherer": "Beispiel Leben"}], versicherer="Beispiel Leben"),
+    ]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE)
+    antrag = next(v for v in erg["vertraege"] if v["nummer"] == "55500011")
+    echt = next(v for v in erg["vertraege"] if v["nummer"] == "900800700")
+    assert antrag["status"] == "unbestaetigt" and antrag["jahresbeitrag_laufend"] == 0.0
+    assert antrag["vermutlich_zu"] == echt["id"] and echt["status"] == "aktiv"
+
+
+def test_aenderungsantrag_zum_bestand():
+    belege = [_beleg(12, "2026-03-01", "angebot", [
+        {"nummer": "1.2 345 678.90", "sparten": ["bav"], "beitrag": 30.0, "zahlweise": "monatlich",
+         "versicherer": "Beispiel Leben"}], versicherer="Beispiel Leben")]
+    belege[0]["bestand"] = True
+    v = vertraege.zusammenfuehren(belege, {}, HEUTE)["vertraege"][0]
+    assert v["status"] == "aktiv" and v["jahresbeitrag"] == 360.0
+
+
+def test_angebot_aendert_den_beitrag_nicht():
+    belege = _belege() + [_beleg(13, "2026-11-20", "angebot", [
+        {"nummer": "11122233344", "sparten": ["kfz", "schutzbrief"], "beitrag": 99.0, "zahlweise": "monatlich",
+         "versicherer": "AXA"}])]
+    kfz = next(v for v in vertraege.zusammenfuehren(belege, {}, HEUTE)["vertraege"] if v["nummer"] == "11122233344")
+    assert kfz["jahresbeitrag"] == 760.0 and "schutzbrief" not in kfz["sparten"]
+    assert any(d["art"] == "angebot" for d in kfz["dokumente"])

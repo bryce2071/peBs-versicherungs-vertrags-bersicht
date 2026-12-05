@@ -220,7 +220,7 @@ def nummern(text: str) -> list[tuple[int, str]]:
         # Datumsangaben, Telefonnummern, Bankleitzahlen aussortieren
         vorher = text[max(0, m.start() - 25) : m.start()].lower()
         if re.search(r"telefon|fax|iban|blz|steuer|ust|handelsreg|hr ?b|mandat|gläubiger|kunden|orga|vermittler|"
-                     r"agentur|partner|rechnungs|bestell|referenz|kassenzeichen|aktenz|order", vorher):
+                     r"agentur|partner|rechnungs|bestell|referenz|kassenzeichen|aktenz|order|schaden|vorgangs", vorher):
             continue
         if not _plausible_nummer(roh):
             continue
@@ -317,23 +317,57 @@ def personen(text: str, namen: dict[str, str]) -> list[str]:
 
 # ---------------------------------------------------------------- Dokumentart
 
+_BANK_KOPF = re.compile(r"kontoauszug|umsatz[üu]bersicht|ums[äa]tze|finanzstatus", re.IGNORECASE)
+_BANK_SALDO = re.compile(r"(?:alter|neuer) (?:konto)?stand|kontostand (?:am|vom|per)|saldo (?:alt|neu|vom|per)|"
+                         r"buchungstag|buchungsdatum|wertstellung|\bvaluta\b", re.IGNORECASE)
+_BANK_VORGANG = re.compile(r"lastschrift|gutschrift|[üu]berweisung|dauerauftrag|kartenzahlung", re.IGNORECASE)
+_KEIN_BANKAUSZUG = re.compile(r"bauspar|versicherungsschein|depotauszug|wertpapier", re.IGNORECASE)
+
+# „Angebot“, „Antrag“, „Antragsunterlagen“, „Änderungsantrag“ – aber nicht „beantragt“
+_ANGEBOT = re.compile(r"(?<![a-zäöüß])(?:angebot|antrag)|(?:[äa]nderungs|versicherungs|vertrags|erh[öo]hungs|wechsel)"
+                      r"(?:angebot|antrag)|(?<![a-zäöüß])vorschlag|beratungsprotokoll|beratungsdokumentation",
+                      re.IGNORECASE)
+# Angebot/Antrag zu einem schon bestehenden Vertrag (Erhöhung, Änderung)
+_ANGEBOT_BESTAND = re.compile(r"[äa]nderungsantrag|[äa]nderungsangebot|erh[öo]hungsangebot|"
+                              r"zu(?:r| ihrer) versicherung (?:nr|nummer)", re.IGNORECASE)
+
+
+def bankauszug(titel: str, text: str) -> bool:
+    """Auszug eines Giro- oder Tagesgeldkontos: nennt Abbuchungen vieler Verträge, ist selbst aber keiner."""
+    if _KEIN_BANKAUSZUG.search((titel or "") + "\n" + str(text or "")[:800]):
+        return False
+    t = (titel or "") + "\n" + str(text or "")[:5000]
+    return bool(_BANK_KOPF.search(t) and _BANK_SALDO.search(t) and _BANK_VORGANG.search(t))
+
+
+_ART_REGELN = [(art, re.compile(muster, re.IGNORECASE)) for art, muster in (
+    ("uebersicht", r"versicherungs[üu]bersicht|meine versicherungen"),
+    ("kuendigung", r"k[üu]ndigungsbest[äa]tigung|vertragsaufhebung|storniert|best[äa]tigen (?:wir )?die k[üu]ndigung"),
+    ("anpassung", r"beitragsanpassung|beitragserh[öo]hung|neuer (?:jahres)?beitrag|ihr neuer"),
+    ("beitragsrechnung", r"beitragsrechnung|beitragsrechung|rechnung zum versicherungsschein"),
+    ("nachtrag", r"nachtrag|fahrzeugwechsel|[äa]nderungsnachtrag"),
+    ("police", r"versicherungsschein|police"),
+    ("renteninfo", r"renteninformation|standmitteilung|leistungs[üu]bersicht|vertragswerte"),
+    ("kontoauszug", r"kontoauszug|jahreskontoauszug|kontostand"),
+    ("steuer", r"jahressteuerbescheinigung|steuerbescheinigung|ertr[äa]gnisaufstellung"),
+)]
+
+
 def dokument_art(titel: str, text: str) -> str:
-    t = (titel or "") + "\n" + str(text or "")[:3000]
-    regeln = [
-        ("uebersicht", r"versicherungs[üu]bersicht|meine versicherungen"),
-        ("kuendigung", r"k[üu]ndigungsbest[äa]tigung|vertragsaufhebung|storniert|best[äa]tigen (?:wir )?die k[üu]ndigung"),
-        ("anpassung", r"beitragsanpassung|beitragserh[öo]hung|neuer (?:jahres)?beitrag|ihr neuer"),
-        ("beitragsrechnung", r"beitragsrechnung|beitragsrechung|rechnung zum versicherungsschein"),
-        ("nachtrag", r"nachtrag|fahrzeugwechsel|[äa]nderungsnachtrag"),
-        ("police", r"versicherungsschein|police"),
-        ("renteninfo", r"renteninformation|standmitteilung|leistungs[üu]bersicht|vertragswerte"),
-        ("kontoauszug", r"kontoauszug|jahreskontoauszug|kontostand"),
-        ("steuer", r"jahressteuerbescheinigung|steuerbescheinigung|ertr[äa]gnisaufstellung"),
-        ("angebot", r"angebot|antrag"),
-    ]
-    for art, muster in regeln:
-        if re.search(muster, t, re.IGNORECASE):
+    """Art des Dokuments: erst nach dem Titel, dann nach dem Anfang des Textes. Angebot/Antrag zuletzt."""
+    if bankauszug(titel, text):
+        return "bankauszug"
+    for art, muster in _ART_REGELN:
+        if muster.search(titel or ""):
             return art
+    if _ANGEBOT.search(titel or ""):
+        return "angebot"
+    t = (titel or "") + "\n" + str(text or "")[:3000]
+    for art, muster in _ART_REGELN:
+        if muster.search(t):
+            return art
+    if _ANGEBOT.search(t):
+        return "angebot"
     return "sonstiges"
 
 
@@ -730,6 +764,11 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
     vers = versicherer(text, dok.get("korrespondent"))
     beleg: dict[str, Any] = {"art": art, "datum": dok.get("datum"), "versicherer": vers, "vertraege": [],
                              "hinweise": []}
+    if art == "bankauszug":
+        # Abbuchungen nennen Versicherer und Nummern, sind aber kein Vertragsdokument
+        return beleg
+    if art == "angebot":
+        beleg["bestand"] = bool(_ANGEBOT_BESTAND.search(text))
     if art == "uebersicht" and re.search(r"axa", text[:400] + titel, re.IGNORECASE):
         for f in _axa_uebersicht(text, namen):
             f.setdefault("versicherer", "AXA")
@@ -783,7 +822,7 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
         f = abschnitt_lesen(a["text"], titel if len(reihenfolge) == 1 else "", namen)
         f["nummer"] = a["nummer"]
         f["versicherer"] = versicherer(a["text"], None) or vers
-        produkt = _produkt(a["text"])
+        produkt = _produkt(a["text"], f.get("sparten"))
         if produkt:
             f["produkt"] = produkt
         beleg["vertraege"].append(f)
@@ -816,15 +855,21 @@ def _verwertbar(f: dict[str, Any]) -> bool:
                 or f.get("ende") or f.get("beginn") or f.get("objekt"))
 
 
-def _produkt(text: str) -> str | None:
-    for muster, name in (
-        (r"\bboxflex\b", "BOXflex"),
-        (r"indexgarant", "SV Direktversicherung IndexGarant"),
-        (r"bav strategie plus", "bAV Strategie plus"),
-        (r"\bclip\b", "CLIP (fondsgebundene Lebensversicherung)"),
-        (r"mobil komfort", "mobil komfort"),
-    ):
-        if re.search(muster, text, re.IGNORECASE):
+_SACH_UND_PERSON = {"haftpflicht", "tierhalter", "hausrat", "wohngebaeude", "glas", "internet", "unfall",
+                    "rechtsschutz", "kranken_zusatz", "zahnzusatz", "pflege", "auslandsreise", "reise"}
+_PRODUKTE = (
+    (re.compile(r"\bboxflex\b", re.IGNORECASE), "BOXflex", _SACH_UND_PERSON),
+    (re.compile(r"indexgarant", re.IGNORECASE), "SV Direktversicherung IndexGarant", {"bav", "rente_privat"}),
+    (re.compile(r"bav strategie plus", re.IGNORECASE), "bAV Strategie plus", {"bav"}),
+    (re.compile(r"\bclip\b", re.IGNORECASE), "CLIP (fondsgebundene Lebensversicherung)", {"kapitalleben"}),
+    (re.compile(r"mobil komfort", re.IGNORECASE), "mobil komfort", {"kfz"}),
+)
+
+
+def _produkt(text: str, sparten: list[str] | None = None) -> str | None:
+    """Produktname im Abschnitt – nur, wenn er zur Sparte passt (BOXflex ist keine Kfz-Versicherung)."""
+    for muster, name, passend in _PRODUKTE:
+        if muster.search(str(text or "")) and (not sparten or set(sparten) & passend):
             return name
     return None
 
@@ -850,7 +895,7 @@ def relevant(beleg: dict[str, Any], titel: str = "", text: str = "") -> bool:
     punkte = 0
     if beleg.get("versicherer"):
         punkte += 3
-    if beleg.get("art") in _ARTEN_RELEVANT:
+    if beleg.get("art") in _ARTEN_RELEVANT or (beleg.get("art") == "angebot" and beleg.get("versicherer")):
         punkte += 2
     for f in beleg["vertraege"]:
         if f.get("nummer"):

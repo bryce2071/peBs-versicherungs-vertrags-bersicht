@@ -131,7 +131,8 @@ def freistellung(vertraege: list[dict[str, Any]], eintraege: dict[str, Any], ert
     # Erwartete Erträge je Bank aus Konten/Verträgen (Guthaben × Zins), sonst unbekannt
     banken: dict[str, dict[str, Any]] = {}
     for v in vertraege:
-        if v.get("art") != "sparen" or v.get("status") == "beendet" or v.get("hauptsparte") == "krypto":
+        if v.get("art") != "sparen" or v.get("status") in ("beendet", "unbestaetigt") or \
+                v.get("hauptsparte") == "krypto":
             continue
         bank = v.get("bank") or v.get("versicherer") or "Unbekannt"
         b = banken.setdefault(bank, {"bank": bank, "erwartet_eur": 0.0, "bekannt": True, "konten": []})
@@ -246,7 +247,7 @@ def auswerten(vertraege: list[dict[str, Any]], krypto: dict[str, Any] | None, ha
                             "q": "krypto_steuer", "art": "krypto"})
     # Altverträge, Betriebsrente, Bausparen, Auszahlungen
     for v in vertraege:
-        if v.get("status") == "beendet":
+        if v.get("status") in ("beendet", "unbestaetigt"):
             continue
         hs = v.get("hauptsparte")
         if hs == "kapitalleben" and str(v.get("beginn") or "9999") < "2005-01-01":

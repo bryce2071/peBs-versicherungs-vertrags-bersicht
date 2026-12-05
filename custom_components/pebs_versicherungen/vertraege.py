@@ -154,6 +154,7 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
                 dokumente[d["schluessel"]]["vertraege"].append(v["id"])
 
     _namen_eindeutig(vertraege)
+    _unbestaetigte_zuordnen(vertraege)
     vertraege.sort(key=_sortierung)
     return {"vertraege": vertraege, "dokumente": sorted(dokumente.values(), key=lambda d: str(d.get("datum") or ""),
                                                           reverse=True)}
@@ -178,6 +179,25 @@ def _namen_eindeutig(vertraege: list[dict[str, Any]]) -> None:
                 v["name"] += f" · seit {b[:4]}" if len(jahre) == len(liste) else f" · seit {b[5:7]}/{b[:4]}"
             elif v.get("nummer"):
                 v["name"] += f" · …{re.sub(r'[^0-9A-Za-z]', '', v['nummer'])[-3:]}"
+
+
+def _unbestaetigte_zuordnen(vertraege: list[dict[str, Any]]) -> None:
+    """Nur aus Angebot/Antrag bekannt: gibt es beim selben Versicherer einen bestätigten Vertrag derselben Art?"""
+    def vers(v: dict[str, Any]) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(v.get("versicherer") or "").lower())
+
+    for v in vertraege:
+        if v.get("status") != "unbestaetigt":
+            continue
+        passend = [w for w in vertraege if w is not v and w.get("status") not in ("unbestaetigt", "beendet")
+                   and vers(w) and vers(w) == vers(v) and set(w.get("sparten") or []) & set(v.get("sparten") or [])]
+        text = "Nur aus einem Angebot oder Antrag bekannt – zählt nicht zu Beiträgen und Prüfungen."
+        if len(passend) == 1:
+            v["vermutlich_zu"] = passend[0]["id"]
+            text += f" Vermutlich wurde daraus „{passend[0]['name']}“: dann das Dokument dort zuordnen."
+        else:
+            text += " Wurde er abgeschlossen, die Police in Paperless ablegen oder den Status setzen."
+        v.setdefault("hinweis_status", text)
 
 
 def _sortierung(v: dict[str, Any]) -> tuple:
@@ -245,7 +265,10 @@ def _wirksam(beleg: dict[str, Any], f: dict[str, Any]) -> str:
 
 
 def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | None, heute: str) -> dict[str, Any]:
-    eintraege = sorted(eintraege, key=lambda bf: (str(bf[0].get("datum") or ""), _wirksam(*bf)))
+    alle = sorted(eintraege, key=lambda bf: (str(bf[0].get("datum") or ""), _wirksam(*bf)))
+    # Angebote und Anträge hängen am Vertrag, bestimmen ihn aber nur, wenn es nichts anderes gibt
+    # (sonst würde ein angebotener Beitrag oder eine nur angebotene Sparte zum Vertrag)
+    eintraege = [(b, f) for b, f in alle if b.get("art") != "angebot"] or alle
     fakten = [f for _b, f in eintraege]
     eigene = [(b, f) for b, f in eintraege if f.get("quelle_art") != "uebersicht"]
 
@@ -287,11 +310,10 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
         sparten = ["kfz"] + [s for s in sparten if s not in ("kfz", "auslandsreise", "unfall", "haftpflicht")]
     sparten = sparten or ["sonstige"]
 
-    produkt = None
-    for _b, f in reversed(eintraege):
-        if f.get("produkt") and f.get("quelle_art") != "uebersicht":
-            produkt = f["produkt"]
-            break
+    # Produkt: aus eigenen Dokumenten, sonst aus dem Antrag (meist derselbe Name), sonst aus der Übersicht
+    produkt = next((f["produkt"] for _b, f in reversed(eintraege)
+                    if f.get("produkt") and f.get("quelle_art") != "uebersicht"), None) or \
+        next((f["produkt"] for b, f in reversed(alle) if f.get("produkt") and b.get("art") == "angebot"), None)
     if not produkt:
         p = letzter("produkt")
         produkt = str(p).split(" / ")[0].strip() if p else None
@@ -420,8 +442,8 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
     elif status_fakten and status_fakten[-1] == "beitragsfrei" or (aktuell and aktuell["jahresbeitrag"] == 0 and
                                                                   aktuell["status"] == "beitragsfrei"):
         status = "beitragsfrei"
-    elif all(b.get("art") == "angebot" and re.search(r"angebot", str(b.get("titel") or ""), re.IGNORECASE)
-             for b, _f in eintraege):
+    elif all(b.get("art") == "angebot" and not b.get("bestand") for b, _f in alle):
+        # nur aus Angeboten/Anträgen bekannt – ob daraus ein Vertrag wurde, ist offen
         status = "unbestaetigt"
     else:
         status = "aktiv"
@@ -429,14 +451,14 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
 
     v["dokumente"] = []
     gesehen = set()
-    for b, _f in eintraege:
+    for b, _f in alle:
         dk = dok_schluessel(b)
         if dk in gesehen:
             continue
         gesehen.add(dk)
         v["dokumente"].append({"schluessel": dk, "titel": b.get("titel"), "datum": b.get("datum"), "art": b.get("art"),
                                "quelle": b.get("quelle"), "url": b.get("url")})
-    v["zuletzt_gesehen"] = max((str(b.get("datum") or "") for b, _f in eintraege), default=None)
+    v["zuletzt_gesehen"] = max((str(b.get("datum") or "") for b, _f in alle), default=None)
     return v
 
 
@@ -623,6 +645,11 @@ def _abgeleitet(v: dict[str, Any], heute: str) -> None:
         v["name_automatisch"] = True
     v["kuendigung_monate"] = v.get("kuendigung_monate") or wissen.SPARTEN.get(haupt, {}).get("kuendigung_monate") or 3
     v["naechste_faelligkeit"] = naechste_faelligkeit(v, heute)
+    # Feste Laufzeit (z. B. drei Jahre): ordentlich kündbar erst zum Ablauf
+    if v.get("ablauf") and v.get("art") == "versicherung" and v["ablauf"] > heute and \
+            (not v["naechste_faelligkeit"] or v["ablauf"] > v["naechste_faelligkeit"]):
+        v["naechste_faelligkeit"] = v["ablauf"]
+        v["mindestlaufzeit"] = True
     if v["naechste_faelligkeit"] and v.get("art") == "versicherung" and v.get("status") in ("aktiv",):
         v["kuendigen_bis"] = plus_monate(v["naechste_faelligkeit"], -int(v["kuendigung_monate"]))
         # Datum liegt schon hinter uns → nächstes Versicherungsjahr

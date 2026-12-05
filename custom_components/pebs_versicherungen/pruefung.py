@@ -356,7 +356,7 @@ def _luecken(vs: list[dict], heute: str, haushalt: dict[str, Any]) -> list[dict]
 def _vorsorge(vs: list[dict], heute: str) -> list[dict]:
     aus = []
     for v in vs:
-        if v.get("status") == "beendet" or v.get("ausgeblendet"):
+        if v.get("status") in ("beendet", "unbestaetigt") or v.get("ausgeblendet"):
             continue
         hs = v.get("hauptsparte")
         w = v.get("werte") or {}
@@ -517,6 +517,12 @@ def _daten(vs: list[dict], heute: str) -> list[dict]:
     aus = []
     for v in vs:
         if v.get("ausgeblendet") or v.get("status") == "beendet":
+            continue
+        if v.get("status") == "unbestaetigt":
+            aus.append(_befund("daten_unbestaetigt", v["id"], "info", f"{v['name']}: nur Angebot oder Antrag",
+                               v.get("hinweis_status") or "Nur aus einem Angebot oder Antrag bekannt.",
+                               "Wurde daraus ein Vertrag, das Dokument dem Vertrag zuordnen oder den Status setzen; "
+                               "sonst das Dokument ignorieren.", [v]))
             continue
         if v.get("status") == "unklar":
             aus.append(_befund("daten_status", v["id"], "info", f"{v['name']}: läuft der Vertrag noch?",
