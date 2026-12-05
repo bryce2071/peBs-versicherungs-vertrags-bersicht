@@ -204,11 +204,11 @@
         },
         "sparten": {
           "name": "Sparten",
-          "description": "Liste, z. B. [\"zahnzusatz\", \"pflege\"]."
+          "description": "List, e.g. [\"zahnzusatz\", \"pflege\"]."
         },
         "teile": {
           "name": "Aufteilung",
-          "description": "Beitrag je Baustein, z. B. {\"zahnzusatz\": {\"beitrag\": 55.39, \"zahlweise\": \"monatlich\"}}."
+          "description": "Premium per module as an object: per line (e.g. zahnzusatz) an object with beitrag, zahlweise and optional name."
         },
         "hauptfaelligkeit": {
           "name": "Hauptfälligkeit",
@@ -236,7 +236,7 @@
         },
         "werte": {
           "name": "Werte",
-          "description": "Z. B. {\"guthaben\": 1200, \"stand\": \"2026-12-31\"}."
+          "description": "Object with values, e.g. guthaben and stand (date)."
         },
         "ausgeblendet": {
           "name": "Ausblenden",

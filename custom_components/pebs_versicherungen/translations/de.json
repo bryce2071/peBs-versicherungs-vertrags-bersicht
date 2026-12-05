@@ -208,7 +208,7 @@
         },
         "teile": {
           "name": "Aufteilung",
-          "description": "Beitrag je Baustein, z. B. {\"zahnzusatz\": {\"beitrag\": 55.39, \"zahlweise\": \"monatlich\"}}."
+          "description": "Beitrag je Baustein als Objekt: je Sparte (z. B. zahnzusatz) ein Objekt mit beitrag, zahlweise und optional name."
         },
         "hauptfaelligkeit": {
           "name": "Hauptfälligkeit",
@@ -236,7 +236,7 @@
         },
         "werte": {
           "name": "Werte",
-          "description": "Z. B. {\"guthaben\": 1200, \"stand\": \"2026-12-31\"}."
+          "description": "Objekt mit Werten, z. B. guthaben und stand (Datum)."
         },
         "ausgeblendet": {
           "name": "Ausblenden",

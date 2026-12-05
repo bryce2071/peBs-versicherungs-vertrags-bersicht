@@ -36,3 +36,27 @@ def test_uebersetzungen_gleiche_schluessel():
     de = json.loads((PAKET / "translations" / "de.json").read_text())
     en = json.loads((PAKET / "translations" / "en.json").read_text())
     assert schluessel(de) == schluessel(en)
+
+
+def test_keine_platzhalter_in_uebersetzungen():
+    """hassfest liest {…} als Platzhalter – in Beschreibungen keine geschweiften Klammern."""
+
+    def texte(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                yield from texte(v)
+        elif isinstance(x, str):
+            yield x
+
+    for sprache in ("de", "en"):
+        t = json.loads((PAKET / "translations" / f"{sprache}.json").read_text())
+        assert not [s for s in texte(t) if "{" in s or "}" in s], sprache
+
+
+def test_zahlen_schritte_gueltig():
+    dienste = yaml.safe_load((PAKET / "services.yaml").read_text())
+    for name, inhalt in dienste.items():
+        for feld, f in ((inhalt or {}).get("fields") or {}).items():
+            zahl = (f.get("selector") or {}).get("number")
+            if zahl and "step" in zahl:
+                assert zahl["step"] == "any" or float(zahl["step"]) >= 0.001, (name, feld)
