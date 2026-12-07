@@ -57,6 +57,17 @@ def test_bank_und_schluessel():
     assert fs.auftrag_schluessel("Muster Bank", "gemeinsam") == fs.auftrag_schluessel("Muster Bank", None) == "muster_bank"
 
 
+def test_steuer_im_text_ohne_leerzeichen_und_bausparkasse():
+    # Finanzguru hängt die Zeilen des Verwendungszwecks ohne Leerzeichen aneinander
+    k = fs.kapital_buchungen([_b("Musterbank Max Erika", "2025-05-28", 0.96,
+                                 "Prozentsatz Div. 2,50Div.-Zahlungsjahr 2024IBAN DE00 1111 2222 3333 4444 55"
+                                 "KESt/Soli/KiSt 0,34 EUR", "Musterbank Geschaeftsanteile 99"),
+                              _b("Musterbank Max Erika", "2025-12-30", -0.25, "Zinsen 2025 12345KESt", "Musterbank")])
+    assert [(p["art"], p["brutto"], p["steuer"]) for p in k] == [("dividende", 1.3, 0.34), ("steuer", 0.0, 0.25)]
+    assert fs.bank("BHW Bausparkasse") == ("bhw", "BHW Bausparkasse")
+    assert fs.bank("Kreissparkasse Musterstadt")[0] == fs.bank("Sparkasse")[0] == "sparkasse"
+
+
 def test_kapital_buchungen():
     k = fs.kapital_buchungen(BUCHUNGEN)
     arten = [(p["konto"].split()[0], p["datum"], p["art"], p["brutto"], p["steuer"]) for p in k]
@@ -172,6 +183,8 @@ def test_person_nicht_beruecksichtigt():
 
 
 def test_ohne_daten_und_ohne_auftraege():
+    erg = fs.auswerten([], {}, {}, None, {"laedt": True}, HAUSHALT, {}, None, None, HEUTE)
+    assert erg["quelle"]["laedt"] and erg["pruefungen"][0]["titel"] == "Kontodaten werden gelesen"
     erg = fs.auswerten([], {}, {}, [], {}, HAUSHALT, {}, None, None, HEUTE)
     assert [i["id"] for i in erg["inhaber"]] == ["paar"] and erg["inhaber"][0]["name"] == "Ehepaar"
     assert erg["pruefungen"][0]["titel"] == "Keine Kontodaten"

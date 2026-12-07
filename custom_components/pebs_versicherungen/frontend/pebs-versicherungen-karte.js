@@ -8,7 +8,7 @@
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
  */
-const VERSION = "1.9.0";
+const VERSION = "1.9.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -361,6 +361,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
       "Jede Antwort von Claude lässt sich <b>kopieren</b>, <b>teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>als Aufgabe</b> in peBs Familienaufgaben anlegen – die Knöpfe stehen unter der Antwort, die Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
+      "<b>Freistellungsaufträge</b> haben einen eigenen Tab: je Ehepaar bzw. Kind der Sparer-Pauschbetrag, die Aufträge je Bank, Zinsen, Dividenden und einbehaltene Kapitalertragsteuer aus dem Finanzguru-Export (ohne Export aus peBs Kontoauszüge) – mit Prüfung, Vorschlag zur Verteilung und dem Weg, zu viel gezahlte Steuer zurückzuholen. Die Zahl am Tab zählt, was zu tun ist.",
     ]);
   }
 
@@ -381,6 +382,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
+        "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
         "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
         "<b>Als Aufgabe</b> öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben hier über der Karte, ohne die Seite zu wechseln. Vorausgefüllt: Titel = Befund (bei einem Vertrag: Vertrag und Frage), Notiz = Befundtext, Tipp, Verträge, Frage, komplette Antwort, Vorschläge und Quellen, Tag #Versicherungen. Den Rest ergänzen (Kategorie, für wen, Termin, Erinnerung) und speichern; „Öffnen“ im Hinweis springt zur Aufgabe. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.",
@@ -392,6 +394,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ],
       fristen: [
         "Kündigungsfristen zur Hauptfälligkeit, Sonderkündigungen, neue Beiträge, Abläufe, Steuertermine und steuerfrei werdende Krypto-Posten.",
+        "Dazu Termine zu Freistellungsaufträgen: Aufträge vor Jahresende fürs neue Jahr prüfen, nachträglicher Auftrag fürs Vorjahr bis 31. Januar, letzte Frist für die Steuererklärung eines Kindes zum Erstatten, Auftrag vor der Auszahlung einer Versicherung.",
         "Antippen öffnet den Vertrag. Alle Fristen stehen auch im Kalender der Integration.",
       ],
       steuern: [
@@ -404,6 +407,8 @@ class PebsVersicherungenKarte extends HTMLElement {
         "<b>Passt noch alles?</b> Rot = Steuer einbehalten, obwohl der Pauschbetrag reicht; orange = prüfen (z. B. Auftrag noch nicht eingetragen); grün = passt. Befunde lassen sich wie in der Prüfung beantworten oder an Claude weitergeben; weitere Hinweise und was passt, stehen zugeklappt darunter.",
         "<b>Vorschlag:</b> je Bank die erwarteten Erträge plus 25 % Puffer, auf 50 € aufgerundet; der Rest als Reserve dort, wo am meisten zu erwarten ist. „Übernehmen“ erst, wenn die Aufträge bei den Banken so erteilt sind.",
         "Dazu künftige Erträge aus Verträgen (z. B. Auszahlung einer Unfallversicherung mit Beitragsrückgewähr), Alternativen (Kinder, NV-Bescheinigung, Steuer zurückholen …) und alle Regeln mit Quelle und Stand.",
+        "<b>Eintragen:</b> Bei jeder Bank „Auftrag eintragen“ bzw. „Auftrag ändern“ (Betrag steht im Online-Banking oder auf der Jahressteuerbescheinigung), unter dem Namen ein Auftrag für eine weitere Bank. Ganz unten: Personen zuordnen, Kapitalerträge von Hand (gehen vor den Buchungen) und die Konten mit Kapitalerträgen.",
+        "<b>Rückfrage an Claude</b> zu den Freistellungsaufträgen ganz unten – Claude bekommt dafür die Zahlen dieses Tabs; die Antwort erscheint hier und lässt sich kopieren, teilen oder als Aufgabe anlegen.",
       ],
       vermoegen: [
         "Rückkaufswerte, Guthaben und Bausparen mit ihrer Entwicklung.",
@@ -1452,7 +1457,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const q = fs.quelle || {};
     const quelle = q.art === "finanzguru" ? `Finanzguru-Export${q.datei ? ` ${esc(q.datei)}` : ""}` : q.art === "kontoauszuege" ? "peBs Kontoauszüge" : "";
     const kopf = `<div class="fsa-kopf">${this._fsaAmpel(fs.bewertung, fs.bewertung === "ok" ? "Alles passt" : `${offen} ${offen === 1 ? "Punkt" : "Punkte"} zu prüfen`)}
-      <div class="klein">Sparer-Pauschbetrag ${j}: ${fs.veranlagung === "zusammen" ? "Ehepaar gemeinsam 2.000 €, Kinder je 1.000 €" : "je Person 1.000 €"}.${quelle ? ` Kapitalerträge aus ${quelle}${q.stand ? `, Stand ${datum(q.stand)}` : ""} (${q.posten || 0} Buchungen).` : " Noch keine Kontodaten."}</div></div>`;
+      <div class="klein">Sparer-Pauschbetrag ${j}: ${fs.veranlagung === "zusammen" ? "Ehepaar gemeinsam 2.000 €, Kinder je 1.000 €" : "je Person 1.000 €"}.${quelle ? ` Kapitalerträge aus ${quelle}${q.stand ? `, Stand ${datum(q.stand)}` : ""} (${q.posten || 0} Buchungen).` : q.laedt ? " Die Kontodaten werden gerade gelesen – die Zahlen kommen in ein paar Minuten." : " Noch keine Kontodaten."}</div></div>`;
     const kacheln = `<div class="fsa-toepfe">${(fs.inhaber || []).map((i) => this._fsaTopfKachel(i, j)).join("")}</div>`;
     return `${kopf}${kacheln}
       ${this._fsaPruefung(fs)}

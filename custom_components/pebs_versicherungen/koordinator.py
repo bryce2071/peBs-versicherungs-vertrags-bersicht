@@ -558,8 +558,12 @@ class Uebersicht:
             h.update({"zuletzt": jetzt, "titel": b["titel"], "schwere": b["schwere"], "ersparnis": b.get("ersparnis"),
                       "erledigt": None})
             b["erstmals"] = h["erstmals"]
+        # direkt nach dem Neustart fehlen die Kontodaten noch – Befunde zu Freistellungsaufträgen dann nicht erledigen
+        laedt = bool(((ergebnis.get("freistellung") or {}).get("quelle") or {}).get("laedt"))
         for bid, h in hist.items():
             if bid not in aktuell and not h.get("erledigt"):
+                if laedt and bid.startswith(("fsa_", "steuer_fsa")):
+                    continue
                 h["erledigt"] = jetzt
         if len(hist) > HISTORIE_MAX:
             for bid in sorted(hist, key=lambda i: hist[i].get("zuletzt") or "")[: len(hist) - HISTORIE_MAX]:

@@ -36,11 +36,11 @@ _BANKEN: list[tuple[str, str, re.Pattern[str]]] = [(s, n, re.compile(m, re.IGNOR
     ("sv", "SV SparkassenVersicherung", r"sparkassen\s?versicherung"),
     ("sparda", "Sparda-Bank", r"sparda"),
     ("volksbank", "Volksbank / VR-Bank", r"\bvrb\b|\bvr[- ]?bank|volksbank|raiffeisen|\bvoba\b|\brvb\b"),
-    ("sparkasse", "Sparkasse", r"sparkasse|\bksk\b|\bspk\b"),
     ("bhw", "BHW Bausparkasse", r"\bbhw\b"),
     ("lbs", "LBS", r"\blbs\b"),
     ("schwaebisch_hall", "Schwäbisch Hall", r"schw[äa]bisch\s?hall"),
     ("wuestenrot", "Wüstenrot", r"w[üu]stenrot"),
+    ("sparkasse", "Sparkasse", r"(?<!bau)sparkasse|\bksk\b|\bspk\b"),
     ("ing", "ING", r"\bing\b|ing[- ]?diba"),
     ("dkb", "DKB", r"\bdkb\b"),
     ("comdirect", "comdirect", r"comdirect"),
@@ -85,15 +85,18 @@ _ERTRAG = re.compile(r"zins|dividend|\bdiv\.|aussch[üu]ttung|ausschuettung|ertr
                      re.IGNORECASE)
 _KEIN_ERTRAG = re.compile(r"mietzins|pachtzins|sollzins|dispo|[üu]berzieh|ueberzieh|verzugszins|kredit|darlehen|"
                           r"tilgung|hypothek|finanzierung|leasing|zinsbindung|bauzins", re.IGNORECASE)
-_STEUER = re.compile(r"kapitalertrag(?:s)?steuer|abgeltung(?:s)?steuer|\bkest\b|vorabpauschale|quellensteuer",
+_OHNE_BUCHSTABE = r"(?<![a-zäöüß])"  # „…78KESt/Soli“: Finanzguru hängt Zeilen ohne Leerzeichen aneinander
+_STEUER = re.compile(r"kapitalertrag(?:s)?steuer|abgeltung(?:s)?steuer|" + _OHNE_BUCHSTABE + r"kest\b|vorabpauschale|"
+                     r"quellensteuer",
                      re.IGNORECASE)
-_STEUER_ZUSATZ = re.compile(r"solidarit[äa]tszuschlag|\bsoli\b|kirchensteuer|\bkist\b", re.IGNORECASE)
+_STEUER_ZUSATZ = re.compile(r"solidarit[äa]tszuschlag|" + _OHNE_BUCHSTABE + r"soli\b|kirchensteuer|" + _OHNE_BUCHSTABE
+                            + r"kist\b", re.IGNORECASE)
 _STEUER_BEZUG = re.compile(r"kapital|zins|dividend|ertrag|kest|abgeltung|depot|wertpapier", re.IGNORECASE)
 _FINANZAMT = re.compile(r"finanzamt|steuerkasse|kirchensteueramt|landeshauptkasse|bundeskasse", re.IGNORECASE)
 _ERSTATTUNG = re.compile(r"erstatt|r[üu]ckzahl|ruckzahl|r[üu]ckerstatt|korrektur|storno", re.IGNORECASE)
 _BETRAG = r"(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})"
 # „KESt/Soli/KiSt 0,27 EUR“ im Text einer Gutschrift – dann ist der gutgeschriebene Betrag netto
-_STEUER_IM_TEXT = re.compile(r"(?:\bkest\b|kapitalertrag\w*|abgeltung\w*)(?:\s*/\s*(?:soli|solz)\w*)?"
+_STEUER_IM_TEXT = re.compile(r"(?:" + _OHNE_BUCHSTABE + r"kest\b|kapitalertrag\w*|abgeltung\w*)(?:\s*/\s*(?:soli|solz)\w*)?"
                              r"(?:\s*/\s*(?:kist|kirchenst)\w*)?\s*:?\s*" + _BETRAG + r"\s*(?:eur|€)", re.IGNORECASE)
 # „Kapitalertragsteuer aus EUR 12,34 Habenzins“ – der Bruttobetrag steht in der Steuerbuchung
 _BRUTTO_HINWEIS = re.compile(r"aus\s*(?:eur|€)\s*" + _BETRAG, re.IGNORECASE)
@@ -558,7 +561,7 @@ def auswerten(vertraege: list[dict[str, Any]], eintraege: dict[str, Any] | None,
     return {
         "jahr": j, "jahre": jahre, "veranlagung": "zusammen" if zusammen else "einzeln", "bewertung": bewertung,
         "quelle": {"art": quelle.get("art"), "stand": quelle.get("stand"), "datei": quelle.get("datei"),
-                   "posten": len(kapital)},
+                   "posten": len(kapital), "laedt": bool(quelle.get("laedt") and not quelle.get("art"))},
         "personen": [{"id": pid, "name": personen.get(pid), **rol.get(pid, {})} for pid in personen],
         "inhaber": [_inhaber_aus(i, j) for i in inhaber],
         "auftraege": auftraege, "pruefungen": pruefungen, "befunde": befunde, "zukunft": zukunft,
@@ -835,7 +838,11 @@ def _pruefen(inhaber: list[dict[str, Any]], toepfe: dict[tuple[str, str], dict[s
         pr.append({"status": status, "titel": titel, "text": text, **extra})
 
     # Daten
-    if not quelle.get("art"):
+    if quelle.get("laedt") and not quelle.get("art"):
+        punkt("info", "Kontodaten werden gelesen", "Nach einem Neustart liest die Integration den Finanzguru-Export bzw. "
+              "peBs Kontoauszüge in den ersten Minuten neu ein – die Zahlen zu Zinsen und Steuern kommen gleich.",
+              inhaber=None)
+    elif not quelle.get("art"):
         punkt("pruefen", "Keine Kontodaten", "Ohne Finanzguru-Export bzw. peBs Kontoauszüge sind keine Zinsen, Dividenden "
               "oder einbehaltene Steuern bekannt. Export in den Drive-Ordner legen oder Erträge von Hand eintragen "
               "(Jahressteuerbescheinigung).", inhaber=None)
