@@ -6,7 +6,7 @@
  * geplanten Claude-Aufgabe des peBs Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und
  * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite).
  */
-const VERSION = "1.8.0";
+const VERSION = "1.8.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -346,6 +346,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+      "Jede Antwort von Claude lässt sich <b>kopieren</b>, <b>teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>als Aufgabe</b> in peBs Familienaufgaben anlegen – die Knöpfe stehen unter der Antwort, die Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
     ]);
   }
 
@@ -359,14 +360,17 @@ class PebsVersicherungenKarte extends HTMLElement {
       ],
       vertraege: [
         "Filter nach Status (laufend, alle …), Person und Kategorie.",
-        "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag.",
+        "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
       pruefung: [
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
-        "Unter jeder Antwort: <b>Kopieren</b> (nur die Antwort), <b>Teilen</b> (Frage, Antwort und Quellen an eine App – in der Android-App über die Auswahl „Teilen mit …“) und <b>Als Aufgabe</b>: Das Formular von peBs Familienaufgaben öffnet sich hier vorausgefüllt mit Zusammenhang, Frage und kompletter Antwort; nach dem Speichern steht der Link zur Aufgabe unter der Antwort.",
+        "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
+        "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
+        "<b>Als Aufgabe</b> öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben hier über der Karte, ohne die Seite zu wechseln. Vorausgefüllt: Titel = Befund (bei einem Vertrag: Vertrag und Frage), Notiz = Befundtext, Tipp, Verträge, Frage, komplette Antwort, Vorschläge und Quellen, Tag #Versicherungen. Den Rest ergänzen (Kategorie, für wen, Termin, Erinnerung) und speichern; „Öffnen“ im Hinweis springt zur Aufgabe. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.",
+        "Nach dem Speichern steht unter der Antwort „Als Aufgabe angelegt: …“ – antippen öffnet die Aufgabe in peBs Familienaufgaben (Familien-Termine, Aufgaben), aufgeklappt und kurz hervorgehoben.",
       ],
       diagramme: [
         "Beiträge je Jahr und Kategorie, Abbuchungen der nächsten 12 Monate, Beiträge je Person, Preisentwicklung gegen den Verbraucherpreisindex, Sparpotenzial als Wasserfall, Beiträge nach Notwendigkeit, Vermögen und Krypto-Kaufposten, Fristen und der Langzeitverlauf.",
