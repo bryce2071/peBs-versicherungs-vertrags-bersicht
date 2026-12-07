@@ -170,7 +170,8 @@
         "abbrechen": "Abbrechen",
         "entfernen": "Entfernen",
         "gelesen": "Als gelesen markieren",
-        "uebernehmen": "Vorschlag übernehmen"
+        "uebernehmen": "Vorschlag übernehmen",
+        "aufgabe": "Aufgabe merken"
       }
     },
     "auftrag_wann": {
@@ -471,11 +472,11 @@
     },
     "auftrag": {
       "name": "Rückfrage an Claude",
-      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen.",
+      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen, eine aus der Antwort angelegte Aufgabe merken.",
       "fields": {
         "aktion": {
           "name": "Aktion",
-          "description": "neu, abbrechen, entfernen, gelesen oder uebernehmen."
+          "description": "neu, abbrechen, entfernen, gelesen, uebernehmen oder aufgabe (angelegte Aufgabe merken)."
         },
         "befund_id": {
           "name": "Befund",
@@ -504,6 +505,14 @@
         "vorschlag": {
           "name": "Vorschlag",
           "description": "Nummer des Vorschlags (ab 0), der übernommen werden soll."
+        },
+        "aufgabe_id": {
+          "name": "Aufgabe",
+          "description": "Kennung der Aufgabe in peBs Familienaufgaben, die aus der Antwort angelegt wurde (bei aktion = aufgabe)."
+        },
+        "aufgabe_titel": {
+          "name": "Titel der Aufgabe",
+          "description": "Titel der angelegten Aufgabe (bei aktion = aufgabe)."
         }
       }
     },

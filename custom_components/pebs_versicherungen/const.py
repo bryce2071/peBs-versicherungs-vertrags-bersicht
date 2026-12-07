@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -90,12 +90,12 @@ DIENST_FREISTELLUNG = "freistellung_speichern"
 DIENST_ERTRAG = "ertrag_speichern"
 DIENST_KAUF = "krypto_kauf_speichern"
 DIENST_PROBELAUF = "probelauf"
-DIENST_AUFTRAG = "auftrag"  # Karte: Rückfrage an Claude stellen, abbrechen, entfernen, Vorschlag übernehmen
+DIENST_AUFTRAG = "auftrag"  # Karte: Rückfrage stellen, abbrechen, entfernen, Vorschlag übernehmen, Aufgabe merken
 DIENST_OFFENE_AUFTRAEGE = "offene_auftraege"  # Claude-Aufgabe: fällige Rückfragen mit allem Zusammenhang
 DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort mit Vorschlägen und Quellen speichern
 DIENST_DOKUMENT_LESEN = "dokument_lesen"  # Claude-Aufgabe: Text eines Vertragsdokuments lesen (nur lesen)
 ANTWORTEN = ("gewollt", "geaendert", "notiz", "zuruecksetzen")
-AUFTRAG_AKTIONEN = ("neu", "abbrechen", "entfernen", "gelesen", "uebernehmen")
+AUFTRAG_AKTIONEN = ("neu", "abbrechen", "entfernen", "gelesen", "uebernehmen", "aufgabe")
 
 # Rückfragen an Claude – beantwortet von der geplanten Claude-Aufgabe des peBs Assistenten, die auch dessen
 # Dokumente auswertet. Sofort-Start über dessen Dienst sofort_test (API-Token liegt nur dort).

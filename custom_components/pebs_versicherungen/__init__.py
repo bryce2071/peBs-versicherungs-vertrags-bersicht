@@ -91,6 +91,7 @@ SCHEMA_AUFTRAG = vol.Schema({
     vol.Optional("wann", default="sofort"): cv.string,
     vol.Optional("stunden"): vol.All(vol.Coerce(float), vol.Range(min=0, max=48)),
     vol.Optional("auftrag"): cv.string, vol.Optional("vorschlag"): vol.Coerce(int),
+    vol.Optional("aufgabe_id"): cv.string, vol.Optional("aufgabe_titel"): cv.string,
 })
 SCHEMA_OFFENE_AUFTRAEGE = vol.Schema({
     vol.Optional("max"): vol.All(vol.Coerce(int), vol.Range(min=1, max=5)),

@@ -170,7 +170,8 @@
         "abbrechen": "Cancel",
         "entfernen": "Remove",
         "gelesen": "Mark as read",
-        "uebernehmen": "Apply suggestion"
+        "uebernehmen": "Apply suggestion",
+        "aufgabe": "Remember task"
       }
     },
     "auftrag_wann": {
@@ -471,11 +472,11 @@
     },
     "auftrag": {
       "name": "Ask Claude",
-      "description": "Question or task for Claude about a finding, a contract or in general – now, later or with the next scheduled run. Answered by the scheduled Claude task of peBs Assistent. Also: cancel, remove, mark as read, apply a suggestion.",
+      "description": "Question or task for Claude about a finding, a contract or in general – now, later or with the next scheduled run. Answered by the scheduled Claude task of peBs Assistent. Also: cancel, remove, mark as read, apply a suggestion, remember a task created from the answer.",
       "fields": {
         "aktion": {
           "name": "Action",
-          "description": "neu, abbrechen, entfernen, gelesen or uebernehmen."
+          "description": "neu, abbrechen, entfernen, gelesen, uebernehmen or aufgabe (remember the created task)."
         },
         "befund_id": {
           "name": "Finding",
@@ -504,6 +505,14 @@
         "vorschlag": {
           "name": "Suggestion",
           "description": "Number of the suggestion (from 0) to apply."
+        },
+        "aufgabe_id": {
+          "name": "Task",
+          "description": "ID of the task in peBs Familienaufgaben created from the answer (for aktion = aufgabe)."
+        },
+        "aufgabe_titel": {
+          "name": "Task title",
+          "description": "Title of the created task (for aktion = aufgabe)."
         }
       }
     },

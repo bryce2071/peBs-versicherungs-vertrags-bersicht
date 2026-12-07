@@ -3,11 +3,17 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  * Rückfragen an Claude (je Befund, je Vertrag, allgemein) über den Dienst auftrag; beantwortet werden sie von der
- * geplanten Claude-Aufgabe des peBs Assistenten.
+ * geplanten Claude-Aufgabe des peBs Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und
+ * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite).
  */
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
+// peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
+const FA_KARTE = "familienaufgaben-karte";
+const FA_SENSOR = "sensor.familienaufgaben";
+const FA_NOTIZ_MAX = 5000;
+const HERKUNFT = "peBs Versicherungen & Verträge";
 
 // Kategorien in fester Reihenfolge = feste Farbe (Farbe folgt der Kategorie, nie dem Rang)
 const KAT_REIHE = ["haus", "haftung", "fahrzeug", "gesundheit", "existenz", "vorsorge", "sonstige"];
@@ -67,6 +73,20 @@ const zeitText = (iso) => {
   return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })} ${uhr}`;
 };
 const mehrzeilig = (s) => esc(s).replace(/\n/g, "<br>");
+// Zeitpunkt fest als „07.12.2026 21:06“ (für Texte, die später gelesen werden – „heute“ stimmt dann nicht mehr)
+const datumUhr = (iso) => {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "";
+  return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })} ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+};
+const kuerzen = (t, n) => { const x = String(t || "").trim(); return x.length <= n ? x : `${x.slice(0, n - 1).trimEnd()}…`; };
+// Innerhalb von Home Assistant zu einem Pfad wechseln (wie navigate() im Frontend)
+const navigieren = (pfad) => {
+  if (!pfad) return;
+  if (/^https?:/i.test(pfad)) { window.location.assign(pfad); return; }
+  window.history.pushState(null, "", pfad);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+};
 const RF_PLATZHALTER = {
   befund: "z. B. „Prüf in den Kontoauszügen, ob beide Verträge noch abgebucht werden.“",
   vertrag: "z. B. „Bis wann kann ich kündigen, und was steht in der Police zur Selbstbeteiligung?“",
@@ -346,6 +366,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
+        "Unter jeder Antwort: <b>Kopieren</b> (nur die Antwort), <b>Teilen</b> (Frage, Antwort und Quellen an eine App – in der Android-App über die Auswahl „Teilen mit …“) und <b>Als Aufgabe</b>: Das Formular von peBs Familienaufgaben öffnet sich hier vorausgefüllt mit Zusammenhang, Frage und kompletter Antwort; nach dem Speichern steht der Link zur Aufgabe unter der Antwort.",
       ],
       diagramme: [
         "Beiträge je Jahr und Kategorie, Abbuchungen der nächsten 12 Monate, Beiträge je Person, Preisentwicklung gegen den Verbraucherpreisindex, Sparpotenzial als Wasserfall, Beiträge nach Notwendigkeit, Vermögen und Krypto-Kaufposten, Fristen und der Langzeitverlauf.",
@@ -466,6 +487,18 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (a === "fsa-loeschen") return this._dienst("freistellung_speichern", { bank: el.dataset.bank, loeschen: true });
     if (a === "kauf-loeschen") return this._dienst("krypto_kauf_speichern", { loeschen: el.dataset.ref });
     if (a === "fragen") return this._fragen(el);
+    if (["antwort-kopieren", "antwort-teilen", "als-aufgabe"].includes(a)) {
+      const x = this._auftraege().find((y) => y.id === el.dataset.auftrag);
+      if (!x?.antwort) return undefined;
+      if (a === "antwort-kopieren") return this._antwortKopieren(el, x);
+      if (a === "antwort-teilen") return this._antwortTeilen(el, x);
+      return this._alsAufgabe(el, x);
+    }
+    if (a === "aufgabe-oeffnen") {
+      ev?.preventDefault();
+      navigieren(this._faLink(el.dataset.id));
+      return undefined;
+    }
     if (["auftrag-abbrechen", "auftrag-entfernen", "uebernehmen"].includes(a)) {
       const aktion = { "auftrag-abbrechen": "abbrechen", "auftrag-entfernen": "entfernen", uebernehmen: "uebernehmen" }[a];
       const daten = { aktion, auftrag: el.dataset.auftrag };
@@ -605,10 +638,181 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (x.antwort) {
       const quellen = (x.quellen || []).map((q) => this._quelleLink(q)).join(" · ");
       const vorschlaege = (x.vorschlaege || []).map((v, i) => `<div class="vorschlag"><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon><div><div>${esc(v.text)}</div>${v.uebernommen ? `<div class="klein gruen">übernommen ${esc(zeitText(v.uebernommen))}</div>` : `<button class="knopf" data-aktion="uebernehmen" data-auftrag="${esc(x.id)}" data-nr="${i}"><ha-icon icon="mdi:check"></ha-icon><span>Übernehmen</span></button>`}</div></div>`).join("");
-      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${mehrzeilig(x.antwort)}</div>${quellen ? `<div class="quellen">Quellen: ${quellen}</div>` : ""}${vorschlaege}</div></div>`;
+      const aufgaben = (x.aufgaben || []).map((t) => `<div class="klein a-aufgabe"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(this._faLink(t.id))}" data-aktion="aufgabe-oeffnen" data-id="${esc(t.id)}" title="In peBs Familienaufgaben öffnen">${esc(t.titel || "öffnen")}</a></span></div>`).join("");
+      html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${mehrzeilig(x.antwort)}</div>${quellen ? `<div class="quellen">Quellen: ${quellen}</div>` : ""}${vorschlaege}${aufgaben}</div></div>`;
     }
-    html += `<div class="knoepfe klein"><button class="knopf flach ${offen ? "" : "rot"}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
+    const weitergeben = x.antwort ? this._antwortKnoepfe(x) : "";
+    html += `<div class="knoepfe klein">${weitergeben}<button class="knopf flach ${offen ? "" : "rot"}${weitergeben ? " rechts" : ""}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
     return html;
+  }
+
+  // ------------------------------------------------------------------ Antwort kopieren, teilen, als Aufgabe
+
+  _antwortKnoepfe(x) {
+    const id = esc(x.id);
+    const aufgabe = this._faDa() ? `<button class="knopf flach" data-aktion="als-aufgabe" data-auftrag="${id}" title="Als Aufgabe in peBs Familienaufgaben anlegen – das Formular öffnet sich vorausgefüllt"><ha-icon icon="mdi:clipboard-plus-outline"></ha-icon><span>Als Aufgabe</span></button>` : "";
+    return `<button class="knopf flach" data-aktion="antwort-kopieren" data-auftrag="${id}" title="Antwort in die Zwischenablage kopieren"><ha-icon icon="mdi:content-copy"></ha-icon><span>Kopieren</span></button>`
+      + `<button class="knopf flach" data-aktion="antwort-teilen" data-auftrag="${id}" title="Frage und Antwort an eine App senden"><ha-icon icon="mdi:share-variant"></ha-icon><span>Teilen</span></button>${aufgabe}`;
+  }
+
+  // Worum es geht: Befund, Vertrag oder allgemeine Frage
+  _worum(x) {
+    const bezug = x.bezug || { art: "allgemein" };
+    if (bezug.art === "befund") {
+      const b = (this._d.pruefung?.befunde || []).find((y) => y.id === bezug.id);
+      return { art: "Befund", titel: b?.titel || bezug.titel || "Befund", befund: b };
+    }
+    if (bezug.art === "vertrag") {
+      const v = (this._d.vertraege || []).find((y) => y.id === bezug.id);
+      return { art: "Vertrag", titel: v?.name || bezug.titel || "Vertrag", vertrag: v };
+    }
+    return { art: "", titel: "Allgemeine Frage" };
+  }
+
+  _quellenText(x) {
+    return (x.quellen || []).map((q) => {
+      if (q.url) return q.titel && q.titel !== q.url ? `${q.titel}: ${q.url}` : q.url;
+      if (q.dokument) return q.titel || (this._d.dokumente || []).find((dk) => dk.schluessel === q.dokument)?.titel || q.dokument;
+      if (q.paperless_id) return `${q.titel || "Dokument"} (Paperless #${q.paperless_id})`;
+      return q.titel || "";
+    }).filter(Boolean);
+  }
+
+  // Frage und Antwort als Text – zum Teilen (kurz) bzw. als Notiz einer Aufgabe (mit Zusammenhang und Vorschlägen)
+  _antwortText(x, notiz = false) {
+    const w = this._worum(x);
+    const z = [w.art ? `${w.art}: ${w.titel}` : w.titel];
+    if (notiz && w.befund) {
+      if (w.befund.text) z.push(kuerzen(w.befund.text, 900));
+      if (w.befund.tipp) z.push(`Tipp: ${kuerzen(w.befund.tipp, 300)}`);
+      const vertraege = (w.befund.vertraege || []).map((id) => this._vertragName(id)).filter(Boolean);
+      if (vertraege.length) z.push(`Vertrag: ${vertraege.join(", ")}`);
+    }
+    z.push("", `Frage${notiz && x.erstellt ? ` (${datumUhr(x.erstellt)})` : ""}:`, x.text || "");
+    z.push("", `Antwort von Claude${x.beantwortet ? ` (${datumUhr(x.beantwortet)})` : ""}:`, x.antwort || "");
+    if (notiz) for (const v of x.vorschlaege || []) z.push("", `Vorschlag${v.uebernommen ? " (übernommen)" : ""}: ${v.text}`);
+    const quellen = this._quellenText(x);
+    if (quellen.length) z.push("", "Quellen:", ...quellen.map((q) => `• ${q}`));
+    z.push("", `– aus ${HERKUNFT} (Home Assistant)`);
+    let t = z.join("\n");
+    if (notiz && t.length > FA_NOTIZ_MAX) t = `${t.slice(0, FA_NOTIZ_MAX - 1).trimEnd()}…`;
+    return t;
+  }
+
+  // Kurze Rückmeldung direkt am Knopf (die Meldung oben in der Karte ist beim Weiterscrollen nicht zu sehen)
+  _knopfMeldung(el, text, icon = "mdi:check") {
+    // Wurde die Karte inzwischen neu gezeichnet, denselben Knopf im neuen Inhalt nehmen
+    if (el && !el.isConnected) el = this.shadowRoot.querySelector(`[data-aktion="${el.dataset.aktion}"][data-auftrag="${CSS.escape(el.dataset.auftrag || "")}"]`);
+    if (!el) { this._meldung(text); return; }
+    if (el._vorher === undefined) el._vorher = el.innerHTML;
+    el.innerHTML = `<ha-icon icon="${icon}"></ha-icon><span>${esc(text)}</span>`;
+    el.classList.add("erledigt-knopf");
+    clearTimeout(el._zeit);
+    el._zeit = setTimeout(() => {
+      el.innerHTML = el._vorher;
+      el._vorher = undefined;
+      el.classList.remove("erledigt-knopf");
+    }, 2500);
+  }
+
+  // In die Zwischenablage – ohne HTTPS (z. B. http://homeassistant.local:8123) gibt es navigator.clipboard nicht,
+  // dann über ein unsichtbares Textfeld
+  async _kopieren(text) {
+    try {
+      if (navigator.clipboard?.writeText && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (err) { /* weiter mit dem Rückfall */ }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    (this.shadowRoot.querySelector("ha-card") || this.shadowRoot).appendChild(feld);
+    feld.select();
+    feld.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+    feld.remove();
+    return ok;
+  }
+
+  async _antwortKopieren(el, x) {
+    const ok = await this._kopieren(x.antwort);
+    this._knopfMeldung(el, ok ? "Kopiert" : "Kopieren ging nicht", ok ? "mdi:check" : "mdi:alert-circle-outline");
+  }
+
+  // Teilen: In der Android-App von Home Assistant kennt die WebView navigator.share nicht – dort öffnet ein
+  // intent:-Link die Android-Auswahl („Teilen mit …“); die App reicht intent:-Links an Android weiter. Im Browser
+  // (HTTPS) die Teilen-Funktion des Systems, sonst kopieren.
+  async _antwortTeilen(el, x) {
+    const titel = `Rückfrage an Claude: ${this._worum(x).titel}`;
+    const text = this._antwortText(x);
+    if (this._androidApp()) {
+      const k = encodeURIComponent;
+      window.location.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${k(titel)};S.android.intent.extra.TEXT=${k(text)};end`;
+      return;
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: titel, text });
+        return;
+      } catch (err) {
+        if (err?.name === "AbortError") return; // Auswahl geschlossen
+      }
+    }
+    const ok = await this._kopieren(text);
+    this._knopfMeldung(el, ok ? "Kopiert – in der App einfügen" : "Teilen geht hier nicht", ok ? "mdi:check" : "mdi:alert-circle-outline");
+  }
+
+  _faSensor() {
+    const st = this._hass?.states || {};
+    if (st[FA_SENSOR]) return st[FA_SENSOR];
+    const id = Object.keys(st).find((e) => e.startsWith(FA_SENSOR) && "in_planung" in (st[e].attributes || {}));
+    return id ? st[id] : null;
+  }
+
+  _faDa() { return !!(this._hass?.services?.familienaufgaben || customElements.get(FA_KARTE)); }
+
+  // Sprunglink zur Aufgabe auf der Seite mit der Karte von peBs Familienaufgaben (Option „Link“ der Integration)
+  _faLink(id) {
+    const basis = this._faSensor()?.attributes?.link || "/familienaufgaben";
+    return `${basis}${basis.includes("?") ? "&" : "?"}aufgabe=${encodeURIComponent(id)}`;
+  }
+
+  _aufgabeVorlage(x) {
+    const w = this._worum(x);
+    const frage = String(x.text || "").split("\n")[0];
+    const titel = w.art === "Befund" ? w.titel : w.art === "Vertrag" ? `${w.titel}: ${frage}` : frage;
+    return { titel: kuerzen(titel, 120), notiz: this._antwortText(x, true), tags: ["Versicherungen"], quelle: HERKUNFT };
+  }
+
+  // Als Aufgabe: Formular von peBs Familienaufgaben vorausgefüllt über dieser Seite (ab Familienaufgaben 1.10.0);
+  // bei älteren Fassungen nach Rückfrage direkt anlegen. Die angelegte Aufgabe merkt sich die Rückfrage (Sprunglink).
+  async _alsAufgabe(el, x) {
+    const vorlage = this._aufgabeVorlage(x);
+    const K = customElements.get(FA_KARTE);
+    let r = null;
+    el.disabled = true;
+    try {
+      if (K && typeof K.neueAufgabe === "function") {
+        r = await K.neueAufgabe(this._hass, vorlage); // null = abgebrochen
+      } else if (this._hass.services?.familienaufgaben?.speichern) {
+        if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?\n\nNotiz: Frage, Antwort und Quellen.`)) return;
+        const w = await this._hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe: { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags } }, return_response: true });
+        const antwort = w?.response || {};
+        if (!antwort.ok || !antwort.aufgabe) throw new Error(antwort.fehler || "Speichern ging nicht.");
+        r = { id: antwort.aufgabe.id, titel: antwort.aufgabe.titel };
+        this._meldung("Aufgabe angelegt – der Link steht unter der Antwort.");
+      } else {
+        this._meldung("peBs Familienaufgaben ist nicht eingerichtet.");
+      }
+    } catch (err) {
+      this._meldung(`Aufgabe anlegen: ${err?.message || err}`);
+    } finally {
+      el.disabled = false;
+    }
+    if (r?.id) await this._dienst("auftrag", { aktion: "aufgabe", auftrag: x.id, aufgabe_id: r.id, aufgabe_titel: r.titel || vorlage.titel });
   }
 
   _rueckfrageStatus() {
@@ -1441,7 +1645,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       .a-antwort { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--rand); } .a-antwort > ha-icon { color: var(--akzent); }
       .antwort-text { line-height: 1.45; }
       .vorschlag { margin-top: 6px; background: color-mix(in srgb, var(--ink2) 8%, transparent); border-radius: 8px; padding: 6px 8px; } .vorschlag > ha-icon { color: #f18a59; } .vorschlag .knopf { margin-top: 4px; font-size: 12px; padding: 3px 9px; }
-      .auftrag .knoepfe { margin-top: 4px; }
+      .auftrag .knoepfe { margin-top: 4px; } .auftrag .knopf.rechts { margin-left: auto; }
+      .auftrag .knopf.erledigt-knopf { color: ${dunkel ? "#53c556" : "#006c10"}; border-color: #0aac23; }
+      .a-aufgabe { display: flex; gap: 4px; align-items: center; margin-top: 6px; } .auftrag .a-aufgabe ha-icon { --mdc-icon-size: 15px; color: var(--akzent); margin: 0; }
       details.rueckfrage > summary { color: var(--akzent); font-size: 12px; } details.rueckfrage > summary ha-icon { --mdc-icon-size: 15px; vertical-align: -3px; }
       details.rueckfrage[open] { flex: 1 1 100%; }
       .frage-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }

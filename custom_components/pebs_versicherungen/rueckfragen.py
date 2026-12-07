@@ -299,6 +299,24 @@ def aufraeumen(auftraege: list[dict[str, Any]], jetzt: dt.datetime, *, je_bezug:
     return list(reversed(aus))
 
 
+_AUFGABE_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+MAX_AUFGABEN_JE_AUFTRAG = 5
+
+
+def aufgabe_merken(a: dict[str, Any], kennung: Any, titel: Any, jetzt: dt.datetime) -> str:
+    """Aufgabe aus peBs Familienaufgaben merken, die aus der Antwort angelegt wurde – die Karte zeigt dann den
+    Sprunglink. Dieselbe Aufgabe nur einmal (Titel wird aktualisiert), höchstens die letzten fünf. Fehlertext oder ""."""
+    k = str(kennung or "").strip()
+    if not _AUFGABE_ID.match(k):
+        return "Unbekannte Aufgabe."
+    if a.get("status") != "beantwortet":
+        return "Die Rückfrage ist noch nicht beantwortet."
+    liste = [x for x in a.get("aufgaben") or [] if isinstance(x, dict) and x.get("id") != k]
+    liste.append({"id": k, "titel": text(titel, 120) or "Aufgabe", "zeit": iso(jetzt)})
+    a["aufgaben"] = liste[-MAX_AUFGABEN_JE_AUFTRAG:]
+    return ""
+
+
 def zaehler(auftraege: list[dict[str, Any]]) -> dict[str, int]:
     return {"offen": sum(1 for a in auftraege if a.get("status") in OFFEN),
             "neu": sum(1 for a in auftraege if a.get("status") == "beantwortet" and not a.get("gelesen"))}

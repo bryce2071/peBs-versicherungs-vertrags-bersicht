@@ -12,7 +12,8 @@ Ablauf
    unterwegs ist und nicht, solange der Assistent für neue Dokumente ohnehin selbst startet. Ohne Token kommt die
    Rückfrage beim nächsten geplanten Lauf dran.
 4. Die Antwort steht in der Karte beim Befund bzw. Vertrag; Vorschläge (Befund beantworten, Vertragsangaben ändern,
-   Dokument zuordnen) übernimmt man mit einem Tipp – Claude selbst ändert nichts.
+   Dokument zuordnen) übernimmt man mit einem Tipp – Claude selbst ändert nichts. Die Antwort lässt sich kopieren,
+   teilen oder als Aufgabe in peBs Familienaufgaben anlegen; die Aufgabe merkt sich die Rückfrage (Sprunglink).
 """
 
 from __future__ import annotations
@@ -341,8 +342,8 @@ class Rueckfragen:
         return f"Geplant für {rueckfragen.zeit_text(zeitpunkt, jetzt)} – die Antwort erscheint {ort}."
 
     async def async_auftrag(self, daten: dict[str, Any]) -> dict[str, Any]:
-        """Karte: Rückfrage stellen (aktion neu) oder eine vorhandene abbrechen, entfernen, als gelesen markieren oder
-        einen Vorschlag daraus übernehmen."""
+        """Karte: Rückfrage stellen (aktion neu) oder eine vorhandene abbrechen, entfernen, als gelesen markieren,
+        einen Vorschlag daraus übernehmen oder die daraus angelegte Aufgabe (peBs Familienaufgaben) merken."""
         aktion = str(daten.get("aktion") or "neu").strip().lower()
         jetzt = dt_util.now()
         if aktion == "neu":
@@ -363,6 +364,12 @@ class Rueckfragen:
             return {"ok": True}
         elif aktion == "uebernehmen":
             await self._uebernehmen(a, daten.get("vorschlag"), jetzt)
+        elif aktion == "aufgabe":
+            fehler = rueckfragen.aufgabe_merken(a, daten.get("aufgabe_id"), daten.get("aufgabe_titel"), jetzt)
+            if fehler:
+                raise ServiceValidationError(fehler)
+            self._geaendert()
+            return {"ok": True}
         else:
             raise ServiceValidationError(f"Unbekannte Aktion „{aktion}“.")
         self._geaendert()

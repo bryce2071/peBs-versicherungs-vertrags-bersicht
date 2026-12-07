@@ -67,6 +67,12 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   lesend. Die Antwort steht beim Befund bzw. Vertrag, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
   „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
+- **Antwort weitergeben:** Unter jeder Antwort **Kopieren** (nur die Antwort – auch ohne HTTPS), **Teilen** (Frage,
+  Antwort und Quellen an eine App; in der Android-App von Home Assistant über die Android-Auswahl, im Browser über
+  die Teilen-Funktion des Systems, sonst wird kopiert) und **Als Aufgabe**: Das Formular von
+  [peBs Familienaufgaben](https://github.com/bryce2071/peBs-ha_familytasks) (ab 1.10.0) öffnet sich über der Karte,
+  vorausgefüllt mit Befund bzw. Vertrag, Frage, kompletter Antwort, Vorschlägen und Quellen – ergänzen, speichern.
+  Danach steht unter der Antwort ein Link, der direkt zur Aufgabe springt.
 - **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
   Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen, **Freistellungsaufträge** mit Überwachung und
   Vorschlag zur Verteilung des Sparer-Pauschbetrags.
@@ -116,7 +122,7 @@ Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_a
 Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
 `freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
 vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung), `auftrag` (Rückfrage an
-Claude stellen, abbrechen, entfernen, Vorschlag übernehmen). Für die Claude-Aufgabe: `offene_auftraege` (fällige
+Claude stellen, abbrechen, entfernen, Vorschlag übernehmen, daraus angelegte Aufgabe merken). Für die Claude-Aufgabe: `offene_auftraege` (fällige
 Rückfragen mit Befund, Verträgen und früheren Antworten; mit `nur_anzahl` nur die Zahl), `dokument_lesen` (Text eines
 Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und Quellen).
 

@@ -327,6 +327,7 @@ auftrag:
             - entfernen
             - gelesen
             - uebernehmen
+            - aufgabe
     befund_id:
       example: "doppelt_kfz:XY-AB 123"
       selector:
@@ -368,6 +369,14 @@ auftrag:
           min: 0
           max: 4
           mode: box
+    aufgabe_id:
+      example: 6ab9143404
+      selector:
+        text:
+    aufgabe_titel:
+      example: "Kfz-Versicherung klären"
+      selector:
+        text:
 
 offene_auftraege:
   fields:

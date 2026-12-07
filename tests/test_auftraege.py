@@ -232,6 +232,39 @@ def test_abholen_antworten_uebernehmen():
     laufen(ablauf())
 
 
+def test_aufgabe_aus_antwort_merken():
+    """Aus der Antwort angelegte Aufgabe (peBs Familienaufgaben) – die Karte zeigt dann den Sprunglink."""
+    async def ablauf():
+        hass, u, r, starts = _aufbau(token=False)
+        await r.async_auftrag({"befund_id": BEFUND["id"], "text": "Werden beide noch abgebucht?"})
+        a = u.daten["auftraege"][0]
+        with pytest.raises(ServiceValidationError):  # noch keine Antwort
+            await r.async_auftrag({"aktion": "aufgabe", "auftrag": a["id"], "aufgabe_id": "6ab9143404"})
+        a.update(status="beantwortet", antwort="Ja.")
+        stand = u.status["rueckfragen_stand"]
+        await hass.zeit_vor(minutes=1)
+        assert await r.async_auftrag({"aktion": "aufgabe", "auftrag": a["id"], "aufgabe_id": "6ab9143404",
+                                      "aufgabe_titel": "  Kfz-Verträge\nklären "}) == {"ok": True}
+        assert [(t["id"], t["titel"]) for t in a["aufgaben"]] == [("6ab9143404", "Kfz-Verträge klären")]
+        assert u.status["rueckfragen_stand"] != stand  # Karte lädt neu und zeigt den Link
+        # dieselbe Aufgabe nur einmal (neuer Titel), höchstens fünf
+        await r.async_auftrag({"aktion": "aufgabe", "auftrag": a["id"], "aufgabe_id": "6ab9143404",
+                               "aufgabe_titel": "Bei AXA klären"})
+        assert [t["titel"] for t in a["aufgaben"]] == ["Bei AXA klären"]
+        for i in range(6):
+            await r.async_auftrag({"aktion": "aufgabe", "auftrag": a["id"], "aufgabe_id": f"a{i}"})
+        assert [t["id"] for t in a["aufgaben"]] == ["a1", "a2", "a3", "a4", "a5"]
+        assert a["aufgaben"][-1]["titel"] == "Aufgabe"
+        for falsch in ("", "a b", "x" * 41, "<script>"):
+            with pytest.raises(ServiceValidationError):
+                await r.async_auftrag({"aktion": "aufgabe", "auftrag": a["id"], "aufgabe_id": falsch})
+        with pytest.raises(ServiceValidationError):
+            await r.async_auftrag({"aktion": "aufgabe", "auftrag": "v0000", "aufgabe_id": "a9"})
+        assert any(t["id"] == "a5" for t in r.anzeige()["auftraege"][0]["aufgaben"])  # geht an die Karte
+
+    laufen(ablauf())
+
+
 def test_abbrechen_gelesen_und_liegengebliebene():
     async def ablauf():
         hass, u, r, starts = _aufbau(token=False)
