@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 
-for _paket in ("pebs_versicherungen", "pebs_strom_wasser"):
+for _paket in ("pebs_kontoauszuege", "pebs_versicherungen", "pebs_strom_wasser"):
     try:
         fg = importlib.import_module(f"custom_components.{_paket}.finanzguru")
         break
@@ -244,7 +244,7 @@ def test_strom_und_einspeisung(buchungen):
     assert [a["betrag"] for a in s["abrechnungen"]] == [300.0]
     assert s["gezahlt"]["2025"] == 1080.0
     e = v["einspeisung"]
-    assert e["erhalten"] == {"2026": 550.0} and e["abschlag"] is None or e["erhalten"]["2026"] == 550.0
+    assert e["erhalten"] == {"2026": 550.0} and e["abschlag"] == 50.0 and e["aktuell"] == "Stadtwerke Musterdorf"
 
 
 def test_fuer_strom_wasser(buchungen):
