@@ -5,7 +5,7 @@
  * Rückfragen an Claude (je Befund, je Vertrag, allgemein) über den Dienst auftrag; beantwortet werden sie von der
  * geplanten Claude-Aufgabe des peBs Assistenten.
  */
-const VERSION = "1.6.1";
+const VERSION = "1.7.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -290,14 +290,89 @@ class PebsVersicherungenKarte extends HTMLElement {
             <button class="knopf" data-aktion="aktualisieren" title="Dokumente neu holen und prüfen"><ha-icon icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button>
           </div>
         </div>
+        ${d && !this._fehler ? this._hilfeAllgemein() : ""}
         <nav class="tabs">${tabs}</nav>
         ${this._versionHinweis()}
         ${this._meldungHtml()}
-        <div class="inhalt">${inhalt}</div>
+        <div class="inhalt">${d && !this._fehler && (d.vertraege || []).length ? this._hilfeTab(this._tab) : ""}${inhalt}</div>
         <div class="tooltip" hidden></div>
         <div class="fuss">Sachliche Übersicht mit Quellen – keine Versicherungs-, Anlage- oder Steuerberatung · v${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
+  }
+
+  /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
+  _hilfe(key, titel, punkte, nachsatz = "") {
+    if (!this._hilfeOffen) {
+      this._hilfeOffen = new Set();
+      const wurzel = this.shadowRoot || this;
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      wurzel.addEventListener("click", (ev) => {
+        const el = ev.target.closest?.("summary")?.parentElement;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.delete(el.dataset.hilfe); else this._hilfeOffen.add(el.dataset.hilfe); }
+      }, true);
+      wurzel.addEventListener("toggle", (ev) => {
+        const el = ev.target;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.add(el.dataset.hilfe); else this._hilfeOffen.delete(el.dataset.hilfe); }
+      }, true);
+    }
+    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+  }
+
+  _hilfeAllgemein() {
+    return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Sachliche Übersicht mit Quellen</b> – keine Versicherungs-, Anlage- oder Steuerberatung. Richtwerte und Steuerwerte stehen mit Stand und Quelle unter „Wissen“.",
+      "Die Verträge entstehen von selbst aus den Dokumenten in Paperless-ngx und Synology Drive – Policen, Nachträge, Beitragsrechnungen, Übersichten wie „My AXA“ –, dazu Krypto aus der Coinbase-Integration und den Kaufbestätigungen per Mail. Gleiche Vertragsnummer heißt gleicher Vertrag; eigene Angaben gehen immer vor.",
+      "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
+      "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
+      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+    ]);
+  }
+
+  _hilfeTab(tab) {
+    const titel = "So funktioniert's";
+    const texte = {
+      uebersicht: [
+        "Kacheln für die Beiträge im Jahr (davon Versicherungen), das Sparpotenzial, offene Befunde, das Vorsorge- und Sparvermögen und die nächste Frist.",
+        "Darunter die Beiträge je Kategorie und die wichtigsten offenen Befunde.",
+        "Das Drucker-Symbol oben druckt die Übersicht.",
+      ],
+      vertraege: [
+        "Filter nach Status (laufend, alle …), Person und Kategorie.",
+        "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag.",
+        "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
+      ],
+      pruefung: [
+        "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
+        "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
+        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
+      ],
+      diagramme: [
+        "Beiträge je Jahr und Kategorie, Abbuchungen der nächsten 12 Monate, Beiträge je Person, Preisentwicklung gegen den Verbraucherpreisindex, Sparpotenzial als Wasserfall, Beiträge nach Notwendigkeit, Vermögen und Krypto-Kaufposten, Fristen und der Langzeitverlauf.",
+        "Antippen oder darüberfahren zeigt die Werte; zu jedem Diagramm gibt es die Tabelle.",
+      ],
+      fristen: [
+        "Kündigungsfristen zur Hauptfälligkeit, Sonderkündigungen, neue Beiträge, Abläufe, Steuertermine und steuerfrei werdende Krypto-Posten.",
+        "Antippen öffnet den Vertrag. Alle Fristen stehen auch im Kalender der Integration.",
+      ],
+      steuern: [
+        "Was gehört wo in die Steuererklärung – Vorsorgeaufwand, Anlage KAP und SO, Altverträge, Betriebsrente, Wohnungsbauprämie –, wann und warum, dazu die Abgabefristen.",
+        "<b>Freistellungsaufträge</b>: Sparer-Pauschbetrag, eingetragen und noch frei, mit Vorschlag zur Verteilung. Kapitalerträge aus der Jahressteuerbescheinigung trägst du hier ein.",
+      ],
+      vermoegen: [
+        "Rückkaufswerte, Guthaben und Bausparen mit ihrer Entwicklung.",
+        "Krypto: jede Kaufrate einzeln mit Haltefrist (steuerfrei nach einem Jahr), Wert, Gewinn oder Verlust und Gebühren; Verkäufe nach FIFO mit Freigrenze, dazu Belohnungen.",
+      ],
+      dokumente: [
+        "Jedes gelesene Dokument mit Zeichen: grüner Haken = zugeordnet, nichts offen; rotes Ausrufezeichen = Entscheidung nötig, mit Grund. Offene stehen oben, ihre Zahl rot am Tab.",
+        "Von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint, sobald du die Auswahl änderst. Übersichten lassen sich nur ignorieren.",
+        "Dateien aus Synology Drive öffnen sich per Klick auf den Namen über Home Assistant.",
+      ],
+      wissen: [
+        "Alle Richtwerte, Steuerwerte und Erklärungen, auf die sich Prüfung und Steuern stützen – mit Quelle und Stand.",
+      ],
+    };
+    return texte[tab] ? this._hilfe(`tab:${tab}`, titel, texte[tab]) : "";
   }
 
   _verdrahten() {
@@ -1375,7 +1450,16 @@ class PebsVersicherungenKarte extends HTMLElement {
       details.aeltere > summary { margin: 6px 0; }
       [hidden] { display: none !important; }
       details.neu, details.bearbeiten { margin: 10px 0; }
-      @media print { .tabs, .knoepfe, details.bearbeiten, form { display: none; } }
+      @media print { .tabs, .knoepfe, details.bearbeiten, form, details.pebs-hilfe { display: none; } }
+      details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; margin: 8px 0; }
+      details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--akzent); font-size: 13px; font-weight: 500; margin: 0; }
+      details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+      details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+      details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+      details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+      .pebs-hilfe-text { font-size: 13px; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
+      .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+      .pebs-hilfe-text p { margin: 6px 0 0; } .pebs-hilfe-text b { font-weight: 600; }
     `;
   }
 }
