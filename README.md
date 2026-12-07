@@ -57,6 +57,15 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Beitragsrückgewähr (garantierte Leistung gegen Einzahlungen), Fondspolicen (Kosten, Policendarlehen), Bausparen,
   Betriebsrente (Arbeitgeberzuschuss), Krypto-Gebühren. Jeder Befund lässt sich beantworten („ist so gewollt“,
   „habe ich geändert“, Notiz) und bleibt im Verlauf.
+- **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“) und allgemein (oben in
+  der Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
+  morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
+  [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; der
+  Sofort-Start läuft über dessen API-Token). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
+  Bedarf die Vertragsdokumente, sucht in peBs Kontoauszüge und Paperless und schlägt allgemeines Wissen nach – nur
+  lesend. Die Antwort steht beim Befund bzw. Vertrag, mit Quellen und Vorschlägen (Befund beantworten,
+  Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
+  „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
 - **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
   Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen, **Freistellungsaufträge** mit Überwachung und
   Vorschlag zur Verteilung des Sparer-Pauschbetrags.
@@ -95,7 +104,7 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 | `sensor.pebs_versicherungen_vorsorgevermoegen` | Rückkaufswerte, Guthaben, Krypto |
 | `sensor.pebs_versicherungen_krypto_wert` | Krypto-Wert in Euro (Attribute: Bestand, Gewinn, Gebühren, Haltefrist) |
 | `sensor.pebs_versicherungen_freistellung_frei` | noch nicht verteilter Sparer-Pauschbetrag |
-| `sensor.pebs_versicherungen_status` | Status der Quellen und letzter Lauf |
+| `sensor.pebs_versicherungen_status` | Status der Quellen und letzter Lauf, offene Rückfragen, neue Antworten |
 | `button.pebs_versicherungen_aktualisieren` | Dokumente jetzt neu holen |
 | `calendar.pebs_versicherungen_fristen` | alle Fristen als Kalender |
 
@@ -105,15 +114,20 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_anlegen` (z. B. Tagesgeld, Depot,
 Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
 `freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
-vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung).
+vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung), `auftrag` (Rückfrage an
+Claude stellen, abbrechen, entfernen, Vorschlag übernehmen). Für die Claude-Aufgabe: `offene_auftraege` (fällige
+Rückfragen mit Befund, Verträgen und früheren Antworten; mit `nur_anzahl` nur die Zahl), `dokument_lesen` (Text eines
+Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und Quellen).
 
 ## Datenschutz
 
 Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
 die Dokumenttexte – von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
 Verwendungszweck ohne Referenzen). Der Finanzguru-Export wird nur im Arbeitsspeicher ausgewertet und nicht
-gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen. Das Repository enthält nur erfundene
-Beispieldaten.
+gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen. Für Rückfragen bekommt die Claude-Aufgabe
+die betroffenen Vertragsdaten und auf Anfrage den Text eines Vertragsdokuments – IBANs und lange Nummern (Konto-,
+Kartennummern) sind darin unkenntlich gemacht, Vertragsnummern bleiben. Claude ändert nichts selbst; Vorschläge
+übernimmt man in der Karte. Das Repository enthält nur erfundene Beispieldaten.
 
 ## Lizenz
 

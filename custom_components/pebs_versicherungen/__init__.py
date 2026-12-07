@@ -4,6 +4,9 @@ Liest Dokumente aus Paperless-ngx und Synology Drive (WebDAV), Kaufbestätigunge
 den Krypto-Bestand aus der Coinbase-Integration. Daraus entstehen je Vertrag Beitrag, Preisverlauf, Personen,
 Werte und Fristen; die Prüfung meldet Befunde (doppelt, teuer, verzichtbar, Preissprünge, Lücken, Steuern) mit
 Quelle und Ersparnis. Die Karte ``custom:pebs-versicherungen-karte`` wird automatisch auf allen Dashboards geladen.
+Zu Befunden, Verträgen oder allgemein lassen sich Rückfragen an Claude stellen (``auftrag``); beantwortet werden sie
+von der geplanten Claude-Aufgabe des peBs Assistenten (``offene_auftraege`` → ``dokument_lesen`` →
+``auftrag_speichern``).
 """
 
 from __future__ import annotations
@@ -23,13 +26,18 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ANTWORTEN,
+    AUFTRAG_AKTIONEN,
     DIENST_AKTUALISIEREN,
     DIENST_ANTWORT,
+    DIENST_AUFTRAG,
+    DIENST_AUFTRAG_SPEICHERN,
     DIENST_DATEN,
     DIENST_DOKUMENT,
+    DIENST_DOKUMENT_LESEN,
     DIENST_ERTRAG,
     DIENST_FREISTELLUNG,
     DIENST_KAUF,
+    DIENST_OFFENE_AUFTRAEGE,
     DIENST_PROBELAUF,
     DIENST_VERTRAG,
     DIENST_VERTRAG_ANLEGEN,
@@ -76,6 +84,24 @@ SCHEMA_KAUF = vol.Schema({
 })
 SCHEMA_DATEN = vol.Schema({vol.Optional("teile"): vol.All(cv.ensure_list, [cv.string]),
                            vol.Optional("felder"): vol.All(cv.ensure_list, [cv.string])})
+# Rückfragen an Claude: Karte (auftrag) und Claude-Aufgabe (offene_auftraege, auftrag_speichern, dokument_lesen)
+SCHEMA_AUFTRAG = vol.Schema({
+    vol.Optional("aktion", default="neu"): vol.In(AUFTRAG_AKTIONEN),
+    vol.Optional("befund_id"): cv.string, vol.Optional("vertrag_id"): cv.string, vol.Optional("text"): cv.string,
+    vol.Optional("wann", default="sofort"): cv.string,
+    vol.Optional("stunden"): vol.All(vol.Coerce(float), vol.Range(min=0, max=48)),
+    vol.Optional("auftrag"): cv.string, vol.Optional("vorschlag"): vol.Coerce(int),
+})
+SCHEMA_OFFENE_AUFTRAEGE = vol.Schema({
+    vol.Optional("max"): vol.All(vol.Coerce(int), vol.Range(min=1, max=5)),
+    vol.Optional("nur_anzahl", default=False): cv.boolean,
+})
+# Antworten der Claude-Aufgabe prüft die Integration selbst (verschachtelte Vorschläge, verständliche Fehler)
+SCHEMA_AUFTRAG_SPEICHERN = vol.Schema({
+    vol.Required("auftrag"): cv.string, vol.Optional("antwort"): vol.Any(None, str),
+    vol.Optional("vorschlaege"): vol.Any(None, list), vol.Optional("quellen"): vol.Any(None, list),
+}, extra=vol.REMOVE_EXTRA)
+SCHEMA_DOKUMENT_LESEN = vol.Schema({vol.Required("dokument"): cv.string})
 SCHEMA_PROBE = vol.All(
     cv.has_at_least_one_key("text", "dokument"),
     vol.Schema({vol.Optional("text"): cv.string, vol.Optional("titel", default=""): cv.string,
@@ -116,7 +142,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _daten(call: ServiceCall) -> ServiceResponse:
         u = _uebersicht(hass)
-        erg = {**u.ergebnis, "status": u.status, "version": VERSION, "datei_abrufe": list(u.datei_abrufe)}
+        erg = {**u.ergebnis, "status": u.status, "version": VERSION, "datei_abrufe": list(u.datei_abrufe),
+               "rueckfragen": u.rueckfragen.anzeige()}
         return _auswahl(erg, call.data.get("teile"), call.data.get("felder"))
 
     async def _vertrag(call: ServiceCall) -> ServiceResponse:
@@ -157,6 +184,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return await _uebersicht(hass).async_probelauf(call.data.get("text") or "", call.data.get("titel") or "",
                                                        call.data.get("dokument") or None)
 
+    async def _auftrag(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).rueckfragen.async_auftrag(dict(call.data))
+
+    async def _offene_auftraege(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).rueckfragen.async_offene(dict(call.data))
+
+    async def _auftrag_speichern(call: ServiceCall) -> ServiceResponse:
+        return _uebersicht(hass).rueckfragen.async_antwort_speichern(dict(call.data))
+
+    async def _dokument_lesen(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).rueckfragen.async_dokument_lesen(dict(call.data))
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -172,6 +211,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_ERTRAG, _ertrag, SCHEMA_ERTRAG, optional)
     anmelden(DIENST_KAUF, _kauf, SCHEMA_KAUF, optional)
     anmelden(DIENST_PROBELAUF, _probelauf, SCHEMA_PROBE, SupportsResponse.ONLY)
+    anmelden(DIENST_AUFTRAG, _auftrag, SCHEMA_AUFTRAG, optional)
+    anmelden(DIENST_OFFENE_AUFTRAEGE, _offene_auftraege, SCHEMA_OFFENE_AUFTRAEGE, SupportsResponse.ONLY)
+    anmelden(DIENST_AUFTRAG_SPEICHERN, _auftrag_speichern, SCHEMA_AUFTRAG_SPEICHERN, optional)
+    anmelden(DIENST_DOKUMENT_LESEN, _dokument_lesen, SCHEMA_DOKUMENT_LESEN, SupportsResponse.ONLY)
     # Dateien aus Synology Drive per Link öffnen
     hass.http.register_view(DateiAnsicht())
     return True

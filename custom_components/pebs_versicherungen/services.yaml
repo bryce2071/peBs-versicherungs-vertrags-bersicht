@@ -313,3 +313,97 @@ probelauf:
     titel:
       selector:
         text:
+
+auftrag:
+  fields:
+    aktion:
+      default: neu
+      selector:
+        select:
+          translation_key: auftrag_aktion
+          options:
+            - neu
+            - abbrechen
+            - entfernen
+            - gelesen
+            - uebernehmen
+    befund_id:
+      example: "doppelt_kfz:XY-AB 123"
+      selector:
+        text:
+    vertrag_id:
+      example: v_1a2b3c4d5e
+      selector:
+        text:
+    text:
+      example: "Werden beide Verträge noch abgebucht?"
+      selector:
+        text:
+          multiline: true
+    wann:
+      default: sofort
+      selector:
+        select:
+          translation_key: auftrag_wann
+          options:
+            - sofort
+            - stunden
+            - mittag
+            - abend
+            - morgen
+            - lauf
+    stunden:
+      selector:
+        number:
+          min: 1
+          max: 48
+          mode: box
+    auftrag:
+      example: v1a2b3c4d5e
+      selector:
+        text:
+    vorschlag:
+      selector:
+        number:
+          min: 0
+          max: 4
+          mode: box
+
+offene_auftraege:
+  fields:
+    max:
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box
+    nur_anzahl:
+      selector:
+        boolean:
+
+auftrag_speichern:
+  fields:
+    auftrag:
+      required: true
+      example: v1a2b3c4d5e
+      selector:
+        text:
+    antwort:
+      selector:
+        text:
+          multiline: true
+    vorschlaege:
+      selector:
+        object:
+    quellen:
+      selector:
+        object:
+
+dokument_lesen:
+  fields:
+    dokument:
+      required: true
+      example: "paperless:453"
+      selector:
+        text:

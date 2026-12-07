@@ -18,7 +18,8 @@
 
 ## Aufbau
 
-- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `auslesen.py` (Dokumenttext → Fakten), `vertraege.py` (Belege → Verträge mit Preisverlauf), `pruefung.py` (Befunde), `steuern.py`, `krypto.py`, `diagramme.py`, `wissen.py` (Richtwerte und Quellen mit Stand).
-- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Dienste), `quellen.py` (Paperless, WebDAV, IMAP), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, Karte in `frontend/`.
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `auslesen.py` (Dokumenttext → Fakten), `vertraege.py` (Belege → Verträge mit Preisverlauf), `pruefung.py` (Befunde), `steuern.py`, `krypto.py`, `diagramme.py`, `wissen.py` (Richtwerte und Quellen mit Stand), `rueckfragen.py` (Rückfragen an Claude: Zeitpunkte, Start-Entscheidung, Antworten prüfen, Zusammenhang für die Aufgabe).
+- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Dienste), `auftraege.py` (Rückfragen: Dienste, Zeitplan, Sofort-Start über `pebs_assistent.sofort_test`; getestet mit den Attrappen in `tests/ha_attrappe.py`), `quellen.py` (Paperless, WebDAV, IMAP), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, Karte in `frontend/`.
+- Rückfragen beantwortet die geplante Claude-Aufgabe des peBs Assistenten (Repo peBs-Assistent). Ändern sich die Dienste `offene_auftraege`, `dokument_lesen`, `auftrag_speichern` oder ihre Felder: `docs/rueckfragen-vorlage.md` und die Anweisung der eingerichteten Aufgaben (planmäßig und Sofort) mit anpassen.
 - Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann werden alle Dokumente neu gelesen.
 - Zahlen in `wissen.py` (Richtwerte, Steuerwerte, Garantiezins, Verbraucherpreisindex) immer mit Quelle und Stand pflegen; Texte sachlich, keine Produktempfehlungen.

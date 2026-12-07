@@ -163,6 +163,25 @@
         "reward": "Belohnung",
         "staking": "Staking"
       }
+    },
+    "auftrag_aktion": {
+      "options": {
+        "neu": "Neue Rückfrage",
+        "abbrechen": "Abbrechen",
+        "entfernen": "Entfernen",
+        "gelesen": "Als gelesen markieren",
+        "uebernehmen": "Vorschlag übernehmen"
+      }
+    },
+    "auftrag_wann": {
+      "options": {
+        "sofort": "Sofort",
+        "stunden": "In … Stunden",
+        "mittag": "Heute Mittag",
+        "abend": "Heute Abend",
+        "morgen": "Morgen früh",
+        "lauf": "Mit dem nächsten geplanten Lauf"
+      }
     }
   },
   "services": {
@@ -447,6 +466,90 @@
         "titel": {
           "name": "Titel",
           "description": "Titel des Dokuments."
+        }
+      }
+    },
+    "auftrag": {
+      "name": "Rückfrage an Claude",
+      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "neu, abbrechen, entfernen, gelesen oder uebernehmen."
+        },
+        "befund_id": {
+          "name": "Befund",
+          "description": "ID des Befunds, auf den sich die Frage bezieht."
+        },
+        "vertrag_id": {
+          "name": "Vertrag",
+          "description": "ID des Vertrags (wenn kein Befund angegeben ist). Ohne beides: allgemeine Frage."
+        },
+        "text": {
+          "name": "Frage oder Auftrag",
+          "description": "Was Claude beantworten oder nachsehen soll."
+        },
+        "wann": {
+          "name": "Wann",
+          "description": "sofort, stunden, mittag, abend, morgen oder lauf (mit dem nächsten geplanten Lauf)."
+        },
+        "stunden": {
+          "name": "In Stunden",
+          "description": "Bei wann = stunden: 1 bis 48."
+        },
+        "auftrag": {
+          "name": "Rückfrage",
+          "description": "Kennung der Rückfrage (zum Abbrechen, Entfernen, als gelesen Markieren, Übernehmen)."
+        },
+        "vorschlag": {
+          "name": "Vorschlag",
+          "description": "Nummer des Vorschlags (ab 0), der übernommen werden soll."
+        }
+      }
+    },
+    "offene_auftraege": {
+      "name": "Offene Rückfragen (für Claude)",
+      "description": "Für die geplante Claude-Aufgabe: fällige Rückfragen mit Befund, Verträgen, Preisverlauf, Abbuchungen und Dokumenten. Abgeholte gelten eine Stunde lang als in Arbeit.",
+      "fields": {
+        "max": {
+          "name": "Höchstens",
+          "description": "So viele Rückfragen auf einmal (1–5)."
+        },
+        "nur_anzahl": {
+          "name": "Nur Anzahl",
+          "description": "Nur die Zahl der fälligen Rückfragen – ohne sie abzuholen."
+        }
+      }
+    },
+    "auftrag_speichern": {
+      "name": "Antwort speichern (für Claude)",
+      "description": "Für die geplante Claude-Aufgabe: Antwort auf eine Rückfrage mit Vorschlägen und Quellen speichern.",
+      "fields": {
+        "auftrag": {
+          "name": "Rückfrage",
+          "description": "Kennung v… aus offene_auftraege."
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "Antwort in einfachem Deutsch, das Ergebnis zuerst."
+        },
+        "vorschlaege": {
+          "name": "Vorschläge",
+          "description": "Liste: Befund beantworten, Vertragsangaben ändern oder Dokument zuordnen – übernommen wird in der Karte."
+        },
+        "quellen": {
+          "name": "Quellen",
+          "description": "Liste mit titel und url, dokument oder paperless_id."
+        }
+      }
+    },
+    "dokument_lesen": {
+      "name": "Dokument lesen (für Claude)",
+      "description": "Für die geplante Claude-Aufgabe: Text eines Vertragsdokuments aus Paperless oder Synology Drive – nur lesen, IBAN und lange Nummern unkenntlich.",
+      "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel, z. B. paperless:453 oder drive:/Pfad/Datei.pdf."
         }
       }
     }

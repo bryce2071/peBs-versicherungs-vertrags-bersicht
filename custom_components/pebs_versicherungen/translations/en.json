@@ -163,6 +163,25 @@
         "reward": "Reward",
         "staking": "Staking"
       }
+    },
+    "auftrag_aktion": {
+      "options": {
+        "neu": "New question",
+        "abbrechen": "Cancel",
+        "entfernen": "Remove",
+        "gelesen": "Mark as read",
+        "uebernehmen": "Apply suggestion"
+      }
+    },
+    "auftrag_wann": {
+      "options": {
+        "sofort": "Now",
+        "stunden": "In … hours",
+        "mittag": "Today at noon",
+        "abend": "This evening",
+        "morgen": "Tomorrow morning",
+        "lauf": "With the next scheduled run"
+      }
     }
   },
   "services": {
@@ -447,6 +466,90 @@
         "titel": {
           "name": "Titel",
           "description": "Titel des Dokuments."
+        }
+      }
+    },
+    "auftrag": {
+      "name": "Ask Claude",
+      "description": "Question or task for Claude about a finding, a contract or in general – now, later or with the next scheduled run. Answered by the scheduled Claude task of peBs Assistent. Also: cancel, remove, mark as read, apply a suggestion.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "neu, abbrechen, entfernen, gelesen or uebernehmen."
+        },
+        "befund_id": {
+          "name": "Finding",
+          "description": "ID of the finding the question is about."
+        },
+        "vertrag_id": {
+          "name": "Contract",
+          "description": "ID of the contract (if no finding is given). Neither: general question."
+        },
+        "text": {
+          "name": "Question or task",
+          "description": "What Claude should answer or look up."
+        },
+        "wann": {
+          "name": "When",
+          "description": "sofort, stunden, mittag, abend, morgen or lauf (with the next scheduled run)."
+        },
+        "stunden": {
+          "name": "In hours",
+          "description": "For wann = stunden: 1 to 48."
+        },
+        "auftrag": {
+          "name": "Question",
+          "description": "ID of the question (to cancel, remove, mark as read, apply)."
+        },
+        "vorschlag": {
+          "name": "Suggestion",
+          "description": "Number of the suggestion (from 0) to apply."
+        }
+      }
+    },
+    "offene_auftraege": {
+      "name": "Open questions (for Claude)",
+      "description": "For the scheduled Claude task: due questions with finding, contracts, price history, debits and documents. Fetched ones count as in progress for one hour.",
+      "fields": {
+        "max": {
+          "name": "At most",
+          "description": "This many questions at once (1–5)."
+        },
+        "nur_anzahl": {
+          "name": "Count only",
+          "description": "Only the number of due questions – without fetching them."
+        }
+      }
+    },
+    "auftrag_speichern": {
+      "name": "Save answer (for Claude)",
+      "description": "For the scheduled Claude task: save the answer to a question with suggestions and sources.",
+      "fields": {
+        "auftrag": {
+          "name": "Question",
+          "description": "ID v… from offene_auftraege."
+        },
+        "antwort": {
+          "name": "Answer",
+          "description": "Answer in plain German, result first."
+        },
+        "vorschlaege": {
+          "name": "Suggestions",
+          "description": "List: answer a finding, change contract details or assign a document – applied in the card."
+        },
+        "quellen": {
+          "name": "Sources",
+          "description": "List with titel and url, dokument or paperless_id."
+        }
+      }
+    },
+    "dokument_lesen": {
+      "name": "Read document (for Claude)",
+      "description": "For the scheduled Claude task: text of a contract document from Paperless or Synology Drive – read only, IBAN and long numbers masked.",
+      "fields": {
+        "dokument": {
+          "name": "Document",
+          "description": "Key, e.g. paperless:453 or drive:/path/file.pdf."
         }
       }
     }

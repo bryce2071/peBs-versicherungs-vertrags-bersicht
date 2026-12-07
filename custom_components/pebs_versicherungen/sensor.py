@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import rueckfragen
 from .const import DOMAIN, SIGNAL_NEU
 from .koordinator import Uebersicht
 
@@ -211,6 +212,9 @@ class Status(Basis):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         s = self.u.status
+        z = rueckfragen.zaehler(self.u.daten.get("auftraege") or [])
         return {"letzter_lauf": s.get("letzter_lauf"), "letzter_abruf": s.get("letzter_abruf"),
                 "meldungen": s.get("meldungen"), "quellen": s.get("quellen"),
-                "vertraege": len(self.e.get("vertraege") or []), "dokumente": len(self.e.get("dokumente") or [])}
+                "vertraege": len(self.e.get("vertraege") or []), "dokumente": len(self.e.get("dokumente") or []),
+                "rueckfragen_offen": z["offen"], "antworten_neu": z["neu"],
+                "rueckfragen_stand": s.get("rueckfragen_stand")}

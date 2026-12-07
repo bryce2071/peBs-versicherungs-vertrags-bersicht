@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -90,7 +90,36 @@ DIENST_FREISTELLUNG = "freistellung_speichern"
 DIENST_ERTRAG = "ertrag_speichern"
 DIENST_KAUF = "krypto_kauf_speichern"
 DIENST_PROBELAUF = "probelauf"
+DIENST_AUFTRAG = "auftrag"  # Karte: Rückfrage an Claude stellen, abbrechen, entfernen, Vorschlag übernehmen
+DIENST_OFFENE_AUFTRAEGE = "offene_auftraege"  # Claude-Aufgabe: fällige Rückfragen mit allem Zusammenhang
+DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort mit Vorschlägen und Quellen speichern
+DIENST_DOKUMENT_LESEN = "dokument_lesen"  # Claude-Aufgabe: Text eines Vertragsdokuments lesen (nur lesen)
 ANTWORTEN = ("gewollt", "geaendert", "notiz", "zuruecksetzen")
+AUFTRAG_AKTIONEN = ("neu", "abbrechen", "entfernen", "gelesen", "uebernehmen")
+
+# Rückfragen an Claude – beantwortet von der geplanten Claude-Aufgabe des peBs Assistenten, die auch dessen
+# Dokumente auswertet. Sofort-Start über dessen Dienst sofort_test (API-Token liegt nur dort).
+ASSISTENT_DOMAIN = "pebs_assistent"
+ASSISTENT_START = "sofort_test"
+ASSISTENT_SENSOR = "sensor.pebs_assistent_in_arbeit"  # sofort_start, letzte_auswertung, naechster_lauf, wartet_…
+AUFTRAG_UHRZEITEN = {"mittag": "12:00", "abend": "18:00", "morgen": "07:00"}  # heute Mittag, heute Abend, morgen früh
+AUFTRAG_STUNDEN = (1, 2, 3, 6, 12)  # Auswahl „in … Stunden“ in der Karte (der Dienst nimmt 1–48)
+AUFTRAG_LAEUFT_S = 60 * 60  # so lange gilt eine abgeholte Rückfrage als in Arbeit; danach ist sie wieder fällig
+MAX_AUFTRAG_VERSUCHE = 3  # so oft wird eine Rückfrage abgeholt, danach gilt sie als gescheitert
+MAX_SOFORT_JE_AUFTRAG = 2  # Sofort-Starts je Rückfrage, danach wartet sie auf den nächsten geplanten Lauf
+MAX_AUFTRAEGE_JE_BEZUG = 20  # erledigte Rückfragen je Befund bzw. Vertrag
+MAX_AUFTRAEGE = 300
+AUFTRAEGE_AUFHEBEN_TAGE = 400
+MAX_AUFTRAEGE_JE_ABRUF = 3
+SOFORT_PAUSE_S = 30  # sammeln, damit mehrere Rückfragen kurz hintereinander nur einen Lauf starten
+SOFORT_NACH_LAUF_S = 20  # nach der Meldung eines Laufs: noch offene Rückfragen erneut starten
+SOFORT_LAEUFT_S = 20 * 60  # so lange gilt ein von hier gestarteter Lauf als unterwegs, wenn er sich nicht meldet
+SOFORT_VORRANG_S = 20 * 60  # warten Dokumente im Assistenten, startet er selbst – so lange nicht zusätzlich starten
+SOFORT_FEHLER_PAUSE_S = 30 * 60
+SOFORT_MAX_STUNDE = 4  # eigene Bremse
+RUECKFRAGEN_TAKT_S = 300
+DOKUMENT_TEXT_KOPF = 20000  # Zeichen vom Anfang eines Dokuments für die Claude-Aufgabe
+DOKUMENT_TEXT_ENDE = 3000  # und vom Ende, wenn es länger ist
 
 # Paperless, WebDAV, IMAP
 PAPERLESS_DOMAIN = "paperless_ngx"

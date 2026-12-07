@@ -21,6 +21,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import auslesen, diagramme, finanzguru, konto, krypto, pruefung, quellen, steuern, vertraege, wissen
+from .auftraege import Rueckfragen
 from .const import (
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
@@ -67,6 +68,8 @@ LEER = {
     "befund_historie": {},
     "verlauf": {},
     "drive_gefunden": {},
+    "auftraege": [],  # Rückfragen an Claude (siehe auftraege.py)
+    "sofort": {},  # Sofort-Start der Claude-Aufgabe über den peBs Assistenten
 }
 HISTORIE_MAX = 400
 
@@ -84,7 +87,7 @@ class Uebersicht:
         self.daten: dict[str, Any] = _leer()
         self.ergebnis: dict[str, Any] = {}
         self.status: dict[str, Any] = {"zustand": "startet", "letzter_lauf": None, "letzter_abruf": None,
-                                       "meldungen": [], "quellen": {}}
+                                       "meldungen": [], "quellen": {}, "rueckfragen_stand": None}
         # Letzte Abrufe von Dateien aus Synology Drive (Zeit, Programm, Ergebnis – ohne Dateinamen), siehe datei.py
         self.datei_abrufe: deque[dict[str, Any]] = deque(maxlen=20)
         self._sperre = asyncio.Lock()
@@ -92,6 +95,8 @@ class Uebersicht:
         self._krypto_timer: Any = None
         # Finanzguru-Export: nur im Speicher (Buchungen landen nicht im .storage), nach einem Neustart neu gelesen
         self.finanzguru: dict[str, Any] | None = None
+        # Rückfragen an Claude (beantwortet von der Claude-Aufgabe des peBs Assistenten)
+        self.rueckfragen = Rueckfragen(self)
 
     # ------------------------------------------------------------------ Grundlagen
 
@@ -126,8 +131,10 @@ class Uebersicht:
                                          self.opt.get(CONF_KRYPTO_WAEHRUNG)) if e]
         if krypto_entitaeten:
             self._abmelden.append(async_track_state_change_event(self.hass, krypto_entitaeten, self._krypto_neu))
+        self.rueckfragen.async_start()
 
     async def async_stop(self) -> None:
+        self.rueckfragen.async_stop()
         for ab in self._abmelden:
             ab()
         self._abmelden.clear()
@@ -598,7 +605,7 @@ class Uebersicht:
         meta = eintrag.get("meta") or {}
         titel = titel or str(meta.get("titel") or "")
         try:
-            text = await self._text_holen(schluessel)
+            text = await self.async_text_holen(schluessel)
         except (quellen.QuellenFehler, TimeoutError, OSError) as err:
             raise HomeAssistantError(f"Dokument nicht lesbar: {err}") from err
         dok = {"id": meta.get("id"), "titel": titel, "datum": meta.get("datum") or self._heute(), "text": text,
@@ -624,7 +631,7 @@ class Uebersicht:
         treffer = [(k, b) for k, b in belege.items() if s and s in str((b.get("meta") or {}).get("titel") or "").lower()]
         return sorted(treffer, key=lambda kb: (not kb[1].get("relevant"), kb[0]))
 
-    async def _text_holen(self, schluessel: str) -> str:
+    async def async_text_holen(self, schluessel: str) -> str:
         quelle, _, ident = schluessel.partition(":")
         if quelle == "paperless":
             zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
