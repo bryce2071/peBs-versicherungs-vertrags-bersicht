@@ -1,6 +1,7 @@
 """Rückfragen an Claude (ohne Home Assistant): Zeitpunkte, Prüfung der Antworten, Zusammenhang für die Claude-Aufgabe.
 
-Zu jedem Befund der Prüfung, zu einem Vertrag oder allgemein lässt sich eine Frage oder ein Auftrag an Claude stellen –
+Zu jedem Befund der Prüfung, zu einem Vertrag, zu einem Thema (Freistellungsaufträge) oder allgemein lässt sich eine
+Frage oder ein Auftrag an Claude stellen –
 sofort, in 1–48 Stunden, heute Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet
 werden sie von der geplanten Claude-Aufgabe des peBs Assistenten (``offene_auftraege`` → ``auftrag_speichern``). Eine
 Antwort kann Vorschläge enthalten (Befund beantworten, Vertragsangaben ändern, Dokument zuordnen), die man mit einem
@@ -14,7 +15,7 @@ import re
 import secrets
 from typing import Any
 
-from . import wissen
+from . import freistellung, wissen
 
 WANN = ("sofort", "stunden", "mittag", "abend", "morgen", "lauf")
 OFFEN = ("geplant", "faellig", "laeuft")
@@ -29,6 +30,10 @@ FELD_TEXT = {"status": "Status", "ende": "Ende", "beitrag": "Beitrag je Zahlung"
 ANTWORT_TEXT = {"gewollt": "Ist so gewollt", "geaendert": "Habe ich geändert", "notiz": "Notiz"}
 STATUS_TEXT = {"aktiv": "aktiv", "beitragsfrei": "beitragsfrei", "gekuendigt": "gekündigt", "beendet": "beendet",
                "unklar": "unklar"}
+# Themen für Rückfragen ohne Befund oder Vertrag (eigener Tab in der Karte)
+THEMEN = {"freistellung": "Freistellungsaufträge"}
+# Befunde, deren Rückfragen die Auswertung der Freistellungsaufträge mitbekommen
+FSA_REGELN = ("fsa_", "steuer_fsa")
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 HINWEIS = ("Sachliche Auskunft mit Quellen – keine Versicherungs-, Anlage- oder Steuerberatung. Claude ändert nichts "
            "selbst; Änderungen nur als Vorschlag, der in der Karte mit einem Tipp übernommen wird (oder nicht).")
@@ -206,19 +211,23 @@ def starts_stunde(starts: Any, jetzt: dt.datetime) -> list[str]:
 
 # ---------------------------------------------------------------- Rückfragen: Bezug, Zustand, Aufräumen
 
-def bezug_aus(befund_id: Any, vertrag_id: Any) -> dict[str, str]:
-    """Worauf sich eine Rückfrage bezieht: Befund, Vertrag oder allgemein."""
-    b, v = text(befund_id, 200), text(vertrag_id, 120)
+def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None) -> dict[str, str]:
+    """Worauf sich eine Rückfrage bezieht: Befund, Vertrag, Thema (z. B. Freistellungsaufträge) oder allgemein."""
+    b, v, t = text(befund_id, 200), text(vertrag_id, 120), text(thema, 40)
     if b:
         return {"art": "befund", "id": b}
     if v:
         return {"art": "vertrag", "id": v}
+    if t in THEMEN:
+        return {"art": "thema", "id": t}
     return {"art": "allgemein", "id": ""}
 
 
 def bezug_schluessel(bezug: dict[str, Any] | None) -> str:
     bezug = bezug or {}
-    return "allgemein" if bezug.get("art") not in ("befund", "vertrag") else f"{bezug['art']}:{bezug.get('id') or ''}"
+    if bezug.get("art") not in ("befund", "vertrag", "thema"):
+        return "allgemein"
+    return f"{bezug['art']}:{bezug.get('id') or ''}"
 
 
 def ist_faellig(a: dict[str, Any], jetzt: dt.datetime) -> bool:
@@ -618,6 +627,8 @@ def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
     if bezug.get("art") == "vertrag":
         v = next((v for v in ergebnis.get("vertraege") or [] if v["id"] == bezug.get("id")), None)
         return text((v or {}).get("name"), 160)
+    if bezug.get("art") == "thema":
+        return THEMEN.get(str(bezug.get("id") or ""), "")
     return "Allgemeine Frage"
 
 
@@ -635,8 +646,16 @@ def frage_kontext(a: dict[str, Any], ergebnis: dict[str, Any], auftraege: list[d
         if b is not None:
             k["befund"] = befund_kontext(b)
             vids = list(b.get("vertraege") or [])
+            if str(b.get("regel") or "").startswith(FSA_REGELN):
+                k["freistellung"] = freistellung.kontext(ergebnis.get("freistellung"))
         else:
             k["hinweis"] = "Dieser Befund steht nicht mehr in der Prüfung (inzwischen erledigt oder geändert)."
+    elif bezug.get("art") == "thema":
+        k["thema"] = THEMEN.get(str(bezug.get("id") or ""), "")
+        if bezug.get("id") == "freistellung":
+            k["freistellung"] = freistellung.kontext(ergebnis.get("freistellung"))
+            k["befunde_zum_thema"] = [befund_kontext(b) for b in befunde.values()
+                                      if str(b.get("regel") or "").startswith(FSA_REGELN)]
     elif bezug.get("art") == "vertrag":
         vids = [bezug.get("id") or ""]
         if vids[0] not in vertraege:

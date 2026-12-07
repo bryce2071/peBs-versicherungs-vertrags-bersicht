@@ -178,6 +178,8 @@ class KryptoWert(Geld):
 
 
 class Freistellung(Geld):
+    """Noch nicht verteilter Sparer-Pauschbetrag (Ehepaar bzw. Haushalt); Attribute: alle Töpfe und Prüfstand."""
+
     def __init__(self, u: Uebersicht) -> None:
         super().__init__(u, "freistellung_frei", "Freistellungsauftrag nicht verteilt", "mdi:cash-check")
 
@@ -188,9 +190,16 @@ class Freistellung(Geld):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         f = (self.e.get("steuern") or {}).get("freistellung") or {}
-        eingetragen = [{"bank": e["bank"], "betrag": e["betrag"], "genutzt": e.get("genutzt")}
+        fs = self.e.get("freistellung") or {}
+        jahr = str(fs.get("jahr") or "")
+        eingetragen = [{"bank": e["bank"], "betrag": e["betrag"], "genutzt": e.get("genutzt"), "fuer": e.get("fuer")}
                        for e in f.get("eingetragen") or []]
-        return {"grenze": f.get("grenze"), "eingetragen": eingetragen}
+        return {"grenze": f.get("grenze"), "eingetragen": eingetragen, "bewertung": fs.get("bewertung"),
+                "offene_punkte": f.get("offen"),
+                "personen": [{"name": i["name"], "pauschbetrag": i["grenze"], "verteilt": i["summe"], "frei": i["frei"],
+                              "ertraege_jahr": i["brutto"].get(jahr), "steuer_jahr": i["steuer"].get(jahr),
+                              "erwartet_12_monate": i["erwartet"], "bewertung": i["bewertung"]}
+                             for i in fs.get("inhaber") or []]}
 
 
 class Status(Basis):

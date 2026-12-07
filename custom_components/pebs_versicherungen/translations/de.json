@@ -183,6 +183,18 @@
         "morgen": "Morgen früh",
         "lauf": "Mit dem nächsten geplanten Lauf"
       }
+    },
+    "freistellung_rolle": {
+      "options": {
+        "paar": "Ehepaar (gemeinsamer Pauschbetrag)",
+        "eigen": "Eigener Pauschbetrag (z. B. Kind)",
+        "aus": "Nicht berücksichtigen"
+      }
+    },
+    "auftrag_thema": {
+      "options": {
+        "freistellung": "Freistellungsaufträge"
+      }
     }
   },
   "services": {
@@ -368,7 +380,7 @@
     },
     "freistellung_speichern": {
       "name": "Freistellungsauftrag eintragen",
-      "description": "Hinterlegt einen Freistellungsauftrag je Bank (für Überwachung und Plan).",
+      "description": "Hinterlegt einen Freistellungsauftrag je Bank und Person (für Prüfung und Vorschlag im Tab „Freistellungsaufträge“).",
       "fields": {
         "bank": {
           "name": "Bank",
@@ -384,11 +396,29 @@
         },
         "fuer": {
           "name": "Für",
-          "description": "gemeinsam oder Name."
+          "description": "gemeinsam (Ehepaar bzw. Haushalt) oder eine Person (person.x), z. B. ein Kind mit eigenem Pauschbetrag."
         },
         "loeschen": {
           "name": "Löschen",
           "description": "Auftrag entfernen."
+        },
+        "schluessel": {
+          "name": "Eintrag",
+          "description": "Schlüssel eines vorhandenen Auftrags – zum Ändern von Bank oder Person bzw. zum Löschen."
+        }
+      }
+    },
+    "freistellung_rolle": {
+      "name": "Freistellung: Person zuordnen",
+      "description": "Legt fest, ob eine Person zum gemeinsamen Sparer-Pauschbetrag des Ehepaars gehört, einen eigenen hat (z. B. ein Kind) oder nicht mitzählt. Ohne Rolle wieder automatisch.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Person aus Home Assistant."
+        },
+        "rolle": {
+          "name": "Rolle",
+          "description": "paar, eigen oder aus; leer = automatisch."
         }
       }
     },
@@ -407,6 +437,14 @@
         "betrag": {
           "name": "Betrag",
           "description": "Kapitalerträge im Jahr (leer = löschen)."
+        },
+        "steuer": {
+          "name": "Steuer",
+          "description": "Einbehaltene Kapitalertragsteuer samt Soli und Kirchensteuer im Jahr."
+        },
+        "fuer": {
+          "name": "Für",
+          "description": "gemeinsam oder eine Person (person.x)."
         }
       }
     },
@@ -485,6 +523,10 @@
         "vertrag_id": {
           "name": "Vertrag",
           "description": "ID des Vertrags (wenn kein Befund angegeben ist). Ohne beides: allgemeine Frage."
+        },
+        "thema": {
+          "name": "Thema",
+          "description": "Frage zu einem Thema statt zu Befund oder Vertrag, z. B. freistellung (Freistellungsaufträge)."
         },
         "text": {
           "name": "Frage oder Auftrag",

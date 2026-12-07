@@ -320,7 +320,8 @@ class Rueckfragen:
         """Was mit der neuen Rückfrage passiert – als Meldung in der Karte."""
         jetzt = dt_util.now()
         st = self.assistent()
-        ort = {"befund": "beim Befund", "vertrag": "beim Vertrag"}.get((a.get("bezug") or {}).get("art"), "hier")
+        ort = {"befund": "beim Befund", "vertrag": "beim Vertrag",
+               "thema": "im Tab „Freistellungsaufträge“"}.get((a.get("bezug") or {}).get("art"), "hier")
         if not st["da"]:
             return ("Gespeichert. Beantwortet wird die Rückfrage von der Claude-Aufgabe des peBs Assistenten – der ist "
                     "in Home Assistant gerade nicht eingerichtet oder nicht geladen.")
@@ -378,9 +379,11 @@ class Rueckfragen:
 
     def _neu(self, daten: dict[str, Any], jetzt: dt.datetime) -> dict[str, Any]:
         erg = self.u.ergebnis or {}
-        bezug = rueckfragen.bezug_aus(daten.get("befund_id"), daten.get("vertrag_id"))
+        bezug = rueckfragen.bezug_aus(daten.get("befund_id"), daten.get("vertrag_id"), daten.get("thema"))
         if bezug["art"] == "allgemein":
             bezug["titel"] = "Allgemeine Frage"
+        elif bezug["art"] == "thema":
+            bezug["titel"] = rueckfragen.bezug_titel(bezug, erg)
         else:
             if not erg.get("vertraege"):
                 raise ServiceValidationError("Die Übersicht wird gerade berechnet – bitte gleich noch einmal senden.")

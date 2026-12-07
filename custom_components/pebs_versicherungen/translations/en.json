@@ -183,6 +183,18 @@
         "morgen": "Tomorrow morning",
         "lauf": "With the next scheduled run"
       }
+    },
+    "freistellung_rolle": {
+      "options": {
+        "paar": "Married couple (shared allowance)",
+        "eigen": "Own allowance (e.g. child)",
+        "aus": "Ignore"
+      }
+    },
+    "auftrag_thema": {
+      "options": {
+        "freistellung": "Exemption orders"
+      }
     }
   },
   "services": {
@@ -368,7 +380,7 @@
     },
     "freistellung_speichern": {
       "name": "Enter exemption order",
-      "description": "Stores an exemption order (Freistellungsauftrag) per bank.",
+      "description": "Stores an exemption order per bank and person (for the check and proposal in the tab “Freistellungsaufträge”).",
       "fields": {
         "bank": {
           "name": "Bank",
@@ -383,12 +395,30 @@
           "description": "Gültig ab."
         },
         "fuer": {
-          "name": "Für",
-          "description": "gemeinsam oder Name."
+          "name": "For",
+          "description": "gemeinsam (couple or household) or a person (person.x), e.g. a child with an own allowance."
         },
         "loeschen": {
           "name": "Löschen",
           "description": "Auftrag entfernen."
+        },
+        "schluessel": {
+          "name": "Entry",
+          "description": "Key of an existing order – to change bank or person, or to delete it."
+        }
+      }
+    },
+    "freistellung_rolle": {
+      "name": "Exemption order: assign person",
+      "description": "Sets whether a person shares the couple's saver's allowance, has an own one (e.g. a child) or is ignored. Without a role it is detected automatically again.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Person in Home Assistant."
+        },
+        "rolle": {
+          "name": "Role",
+          "description": "paar, eigen or aus; empty = automatic."
         }
       }
     },
@@ -407,6 +437,14 @@
         "betrag": {
           "name": "Betrag",
           "description": "Kapitalerträge im Jahr (leer = löschen)."
+        },
+        "steuer": {
+          "name": "Tax",
+          "description": "Withheld capital gains tax incl. solidarity surcharge and church tax in the year."
+        },
+        "fuer": {
+          "name": "For",
+          "description": "gemeinsam or a person (person.x)."
         }
       }
     },
@@ -485,6 +523,10 @@
         "vertrag_id": {
           "name": "Contract",
           "description": "ID of the contract (if no finding is given). Neither: general question."
+        },
+        "thema": {
+          "name": "Topic",
+          "description": "Question about a topic instead of a finding or contract, e.g. freistellung (exemption orders)."
         },
         "text": {
           "name": "Question or task",

@@ -214,11 +214,31 @@ freistellung_speichern:
       selector:
         date:
     fuer:
+      example: gemeinsam
       selector:
         text:
     loeschen:
       selector:
         boolean:
+    schluessel:
+      selector:
+        text:
+
+freistellung_rolle:
+  fields:
+    person:
+      required: true
+      selector:
+        entity:
+          domain: person
+    rolle:
+      selector:
+        select:
+          translation_key: freistellung_rolle
+          options:
+            - paar
+            - eigen
+            - aus
 
 ertrag_speichern:
   fields:
@@ -242,6 +262,18 @@ ertrag_speichern:
           step: 0.01
           mode: box
           unit_of_measurement: "€"
+    steuer:
+      selector:
+        number:
+          min: -1000000
+          max: 1000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    fuer:
+      example: gemeinsam
+      selector:
+        text:
 
 krypto_kauf_speichern:
   fields:
@@ -336,6 +368,12 @@ auftrag:
       example: v_1a2b3c4d5e
       selector:
         text:
+    thema:
+      selector:
+        select:
+          translation_key: auftrag_thema
+          options:
+            - freistellung
     text:
       example: "Werden beide Verträge noch abgebucht?"
       selector:

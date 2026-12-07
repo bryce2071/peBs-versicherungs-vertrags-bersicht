@@ -260,6 +260,33 @@ def test_haushalt_befunde_bezug():
     assert rf.befunde_liste(ergebnis) == []
 
 
+def test_thema_freistellung():
+    assert rf.bezug_aus(None, None, "freistellung") == {"art": "thema", "id": "freistellung"}
+    assert rf.bezug_aus(None, None, "gibt_es_nicht") == {"art": "allgemein", "id": ""}
+    assert rf.bezug_aus("b1", None, "freistellung") == {"art": "befund", "id": "b1"}
+    assert rf.bezug_schluessel({"art": "thema", "id": "freistellung"}) == "thema:freistellung"
+    assert rf.bezug_titel({"art": "thema", "id": "freistellung"}, ERGEBNIS) == "Freistellungsaufträge"
+    ergebnis = copy.deepcopy(ERGEBNIS)
+    fsa = {"id": "fsa_steuer:person.lena:volksbank", "regel": "fsa_steuer", "titel": "Lena: Steuer einbehalten",
+           "text": "Steuer einbehalten (2025: 26,38 €) – kein Auftrag eingetragen.", "schwere": "mittel",
+           "vertraege": [], "offen": True}
+    ergebnis["pruefung"]["befunde"].append(fsa)
+    ergebnis["freistellung"] = {"jahr": 2026, "veranlagung": "zusammen", "bewertung": "handeln",
+                                "quelle": {"art": "finanzguru", "posten": 7}, "inhaber": [],
+                                "pruefungen": [{"status": "handeln", "titel": "Lena: Steuer bei Volksbank",
+                                                "text": "…", "tipp": ""}], "zukunft": []}
+    k = rf.frage_kontext(_a("v1", bezug={"art": "thema", "id": "freistellung", "titel": "Freistellungsaufträge"}),
+                         ergebnis, [])
+    assert k["thema"] == "Freistellungsaufträge" and k["freistellung"]["bewertung"] == "handeln"
+    assert k["freistellung"]["pruefungen"] == [{"status": "handeln", "titel": "Lena: Steuer bei Volksbank",
+                                                "text": "…"}]
+    assert [b["id"] for b in k["befunde_zum_thema"]] == [fsa["id"]] and k["vertraege"] == []
+    k = rf.frage_kontext(_a("v2", bezug={"art": "befund", "id": fsa["id"]}), ergebnis, [])
+    assert k["befund"]["id"] == fsa["id"] and k["freistellung"]["jahr"] == 2026
+    k = rf.frage_kontext(_a("v3", bezug={"art": "befund", "id": BEFUND["id"]}), ergebnis, [])
+    assert "freistellung" not in k
+
+
 def test_text_und_zaehler():
     assert rf.mehrzeilig("  a\r\n\r\n\r\n b \x07") == "a\n\nb"
     assert rf.text_kuerzen("x" * 100, 10, 10) == ("x" * 100, False)

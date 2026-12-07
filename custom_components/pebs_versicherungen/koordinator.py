@@ -20,7 +20,19 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import auslesen, diagramme, finanzguru, konto, krypto, pruefung, quellen, steuern, vertraege, wissen
+from . import (
+    auslesen,
+    diagramme,
+    finanzguru,
+    freistellung,
+    konto,
+    krypto,
+    pruefung,
+    quellen,
+    steuern,
+    vertraege,
+    wissen,
+)
 from .auftraege import Rueckfragen
 from .const import (
     CONF_DRIVE_ORDNER,
@@ -63,8 +75,9 @@ LEER = {
     "mail_uids": [],
     "eingaben": {"vertraege": {}, "manuell": [], "zuordnung": {}},
     "antworten": {},
-    "freistellung": {},
-    "ertraege": {},
+    "freistellung": {},  # Freistellungsaufträge: Schlüssel → {bank, betrag, seit, fuer}
+    "ertraege": {},  # Kapitalerträge von Hand: Jahr → Schlüssel → Betrag bzw. {betrag, steuer, bank, fuer}
+    "freistellung_rollen": {},  # Person → paar | eigen | aus (eigene Angabe, sonst automatisch)
     "befund_historie": {},
     "verlauf": {},
     "drive_gefunden": {},
@@ -72,6 +85,10 @@ LEER = {
     "sofort": {},  # Sofort-Start der Claude-Aufgabe über den peBs Assistenten
 }
 HISTORIE_MAX = 400
+# peBs Kontoauszüge (falls kein Finanzguru-Export in den Drive-Ordnern liegt): Abfragen für Kapitalerträge
+KA_DOMAIN = "pebs_kontoauszuege"
+KA_ABFRAGEN = ({"kategorie": "Einnahmen/Kapitalertraege"}, {"kategorie": "Finanzen/Steuern"}, {"suche": "zins"},
+               {"suche": "dividende"}, {"suche": "ausschüttung"}, {"suche": "kapitalertragsteuer"})
 
 
 class Uebersicht:
@@ -95,6 +112,8 @@ class Uebersicht:
         self._krypto_timer: Any = None
         # Finanzguru-Export: nur im Speicher (Buchungen landen nicht im .storage), nach einem Neustart neu gelesen
         self.finanzguru: dict[str, Any] | None = None
+        # Ohne Export: Zinsen, Dividenden und Steuern aus peBs Kontoauszüge (ebenfalls nur im Speicher)
+        self.kapital_ka: dict[str, Any] | None = None
         # Rückfragen an Claude (beantwortet von der Claude-Aufgabe des peBs Assistenten)
         self.rueckfragen = Rueckfragen(self)
 
@@ -173,7 +192,8 @@ class Uebersicht:
             kontext = self._kontext()
             # Schnappschuss: die Berechnung läuft im Executor, Dienste ändern die Daten im Event-Loop
             schnappschuss = copy.deepcopy({k: self.daten[k] for k in ("belege", "kaeufe", "eingaben", "antworten",
-                                                                      "freistellung", "ertraege", "verlauf")})
+                                                                      "freistellung", "ertraege", "verlauf",
+                                                                      "freistellung_rollen")})
             try:
                 ergebnis = await self.hass.async_add_executor_job(self._berechnen, kontext, schnappschuss)
             except Exception as err:  # noqa: BLE001 – ein Fehler in einer Regel soll die Integration nicht stoppen
@@ -225,8 +245,20 @@ class Uebersicht:
         kurs_eur = None
         if kurs:
             kurs_eur = kurs / waehrung if waehrung else kurs
+        fg = self.finanzguru or {}
+        if fg.get("kapital") is not None:
+            kapital = fg["kapital"]
+            kapital_quelle = {"art": "finanzguru", "stand": fg.get("stand"), "konten": fg.get("konten_liste") or [],
+                              "datei": str(fg.get("pfad") or "").rsplit("/", 1)[-1]}
+        elif self.kapital_ka:
+            kapital = self.kapital_ka.get("kapital") or []
+            kapital_quelle = {"art": "kontoauszuege", "stand": self.kapital_ka.get("stand"),
+                              "konten": self.kapital_ka.get("konten") or [], "datei": "peBs Kontoauszüge"}
+        else:
+            kapital = None
+            kapital_quelle = {"laedt": not self.status.get("letzter_abruf")}
         return {"heute": self._heute(), "personen": anzeige, "krypto_bestand": bestand, "krypto_kurs_eur": kurs_eur,
-                "finanzguru": self.finanzguru,
+                "finanzguru": self.finanzguru, "kapital": kapital, "kapital_quelle": kapital_quelle,
                 "haushalt": {"veranlagung": self.opt.get(CONF_VERANLAGUNG) or "zusammen",
                              "steuerberater": bool(self.opt.get(CONF_STEUERBERATER)),
                              "wohnflaeche": float(self.opt.get(CONF_WOHNFLAECHE) or 0) or None,
@@ -241,6 +273,7 @@ class Uebersicht:
         lesen, _anzeige = self._namen()
         await self._paperless(lesen, meldungen)
         await self._drive(lesen, meldungen)
+        await self._kontoauszuege_kapital()
         await self._mails(meldungen)
 
     async def _beleg_lesen(self, meta: dict[str, Any], text: str, lesen: dict[str, str]) -> dict[str, Any]:
@@ -377,6 +410,44 @@ class Uebersicht:
                                                 "stand": erg["stand"], "buchungen": erg["anzahl"],
                                                 "konten": erg["konten"]}
 
+    async def _kontoauszuege_kapital(self) -> None:
+        """Ohne Finanzguru-Export: Zinsen, Dividenden und einbehaltene Steuern aus peBs Kontoauszüge holen (Dienst
+        ``buchungen``, nur lesend) – für den Tab „Freistellungsaufträge“."""
+        if self.finanzguru or not self.hass.services.has_service(KA_DOMAIN, "buchungen"):
+            self.kapital_ka = None
+            return
+        gesehen: dict[str, dict[str, Any]] = {}
+        konten: list[dict[str, Any]] = []
+        try:
+            for abfrage in KA_ABFRAGEN:
+                seite = 1
+                while True:
+                    erg = await self.hass.services.async_call(
+                        KA_DOMAIN, "buchungen", {**abfrage, "pro_seite": 1000, "seite": seite}, blocking=True,
+                        return_response=True)
+                    for b in (erg or {}).get("buchungen") or []:
+                        schluessel = b.get("id") or f"{b.get('datum')}|{b.get('konto')}|{b.get('betrag')}|{b.get('zweck')}"
+                        gesehen[str(schluessel)] = b
+                    if seite >= min(int((erg or {}).get("seiten") or 1), 5):
+                        break
+                    seite += 1
+            if self.hass.services.has_service(KA_DOMAIN, "daten"):
+                d = await self.hass.services.async_call(KA_DOMAIN, "daten", {"teile": ["konten"]}, blocking=True,
+                                                        return_response=True)
+                konten = [{f: k.get(f) for f in ("name", "typ", "von", "bis", "kontostand")}
+                          for k in (d or {}).get("konten") or [] if isinstance(k, dict)]
+        except Exception as err:  # noqa: BLE001 – die andere Integration ist eine Zugabe, kein Muss
+            self.status["quellen"]["kontoauszuege"] = {"zustand": "fehler", "text": str(err)}
+            return
+        typen = {k["name"]: k.get("typ") for k in konten}
+        buchungen = [{**b, "typ": typen.get(b.get("konto"))} for b in gesehen.values()]
+        kapital = await self.hass.async_add_executor_job(freistellung.kapital_buchungen, buchungen)
+        stand = max((str(k.get("bis") or "") for k in konten), default="") or max(
+            (str(b.get("datum") or "") for b in buchungen), default="") or None
+        self.kapital_ka = {"kapital": kapital, "konten": konten, "stand": stand}
+        self.status["quellen"]["kontoauszuege"] = {"zustand": "ok", "buchungen": len(kapital), "stand": stand,
+                                                   "name": "peBs Kontoauszüge"}
+
     async def _mails(self, meldungen: list[str]) -> None:
         zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))
         if not zugang:
@@ -456,7 +527,10 @@ class Uebersicht:
             kr["ohne_bestaetigung"] = krypto.ohne_bestaetigung(kaeufe, zahlungen)
             vs.append(_krypto_vertrag(kr, sparplan, eingaben.get("vertraege", {}).get("krypto") or {}))
 
-        st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute)
+        fs = freistellung.auswerten(vs, daten["freistellung"], daten["ertraege"], k.get("kapital"),
+                                    k.get("kapital_quelle"), k["haushalt"], k["personen"],
+                                    daten.get("freistellung_rollen"), kr, heute)
+        st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute, fs=fs)
         pr = pruefung.pruefen(vs, k["haushalt"], st, kr, daten["antworten"], heute)
         dg = diagramme.berechnen(vs, kr, st, pr["befunde"], list(k["personen"]), heute)
         return {
@@ -464,11 +538,12 @@ class Uebersicht:
             "personen": [{"id": p, "name": n} for p, n in k["personen"].items()], "haushalt": k["haushalt"],
             "kategorien": wissen.KATEGORIEN, "sparten": {s: w["name"] for s, w in wissen.SPARTEN.items()},
             "vertraege": vs, "dokumente": erg["dokumente"], "konto": erg.get("konto"), "pruefung": pr, "steuern": st,
-            "krypto": kr,
+            "freistellung": fs, "krypto": kr,
             "diagramme": dg, "verlauf": dict(sorted(daten["verlauf"].items())[-60:]),
             "anlage_wissen": wissen.ANLAGE_WISSEN, "krypto_tipps": wissen.KRYPTO_TIPPS,
             "quellen": {s: wissen.quelle(s) for s in wissen.Q}, "stand_wissen": wissen.STAND_WISSEN,
             "eingaben": {"freistellung": daten["freistellung"], "ertraege": daten["ertraege"],
+                         "freistellung_rollen": daten.get("freistellung_rollen") or {},
                          "zuordnung": eingaben.get("zuordnung") or {}},
         }
 
@@ -557,25 +632,48 @@ class Uebersicht:
         return {"befund_id": befund_id, "antwort": antworten.get(befund_id)}
 
     async def async_freistellung(self, bank: str, betrag: float | None, seit: str | None, fuer: str | None,
-                                 loeschen: bool) -> dict[str, Any]:
-        schluessel = re.sub(r"[^a-z0-9]+", "_", bank.lower()).strip("_") or "bank"
+                                 loeschen: bool, schluessel: str | None = None) -> dict[str, Any]:
+        """Freistellungsauftrag je Bank und Person („gemeinsam“ bzw. leer = Ehepaar/Haushalt, sonst person.x)."""
+        fsa = self.daten["freistellung"]
+        neu = freistellung.auftrag_schluessel(bank, fuer)
+        if schluessel and schluessel in fsa and schluessel != neu:
+            fsa.pop(schluessel)  # Bank oder Person geändert: alten Eintrag ersetzen
         if loeschen:
-            self.daten["freistellung"].pop(schluessel, None)
+            fsa.pop(schluessel or neu, None)
         else:
-            self.daten["freistellung"][schluessel] = {"bank": bank, "betrag": float(betrag or 0), "seit": seit,
-                                                      "fuer": fuer}
+            alt = fsa.get(neu) or {}
+            fsa[neu] = {"bank": bank, "betrag": float(betrag or 0), "seit": seit or alt.get("seit"),
+                        "fuer": fuer or "gemeinsam"}
         await self.async_aktualisieren("Freistellungsauftrag", holen=False)
-        return {"freistellung": self.daten["freistellung"]}
+        return {"freistellung": fsa}
 
-    async def async_ertrag(self, bank: str, jahr: int, betrag: float | None) -> dict[str, Any]:
-        schluessel = re.sub(r"[^a-z0-9]+", "_", bank.lower()).strip("_") or "bank"
+    async def async_ertrag(self, bank: str, jahr: int, betrag: float | None, steuer: float | None = None,
+                           fuer: str | None = None) -> dict[str, Any]:
+        """Kapitalerträge einer Bank in einem Jahr von Hand (z. B. Jahressteuerbescheinigung) – gehen vor den
+        Buchungen. Ohne Betrag wird der Eintrag gelöscht."""
+        schluessel = freistellung.auftrag_schluessel(bank, fuer)
         j = self.daten["ertraege"].setdefault(str(jahr), {})
         if betrag is None:
             j.pop(schluessel, None)
-        else:
+            if not j:
+                self.daten["ertraege"].pop(str(jahr), None)
+        elif steuer is None and not fuer:
             j[schluessel] = float(betrag)
+        else:
+            j[schluessel] = {"bank": bank, "betrag": float(betrag), "steuer": steuer, "fuer": fuer or "gemeinsam"}
         await self.async_aktualisieren("Kapitalertrag", holen=False)
         return {"ertraege": self.daten["ertraege"]}
+
+    async def async_freistellung_rolle(self, person: str, rolle: str | None) -> dict[str, Any]:
+        """Wer gehört zum gemeinsamen Pauschbetrag (paar), wer hat einen eigenen (eigen), wer zählt nicht (aus)?
+        Ohne Rolle wieder automatisch."""
+        rollen = self.daten.setdefault("freistellung_rollen", {})
+        if rolle:
+            rollen[person] = rolle
+        else:
+            rollen.pop(person, None)
+        await self.async_aktualisieren("Freistellung: Personen", holen=False)
+        return {"freistellung_rollen": rollen}
 
     async def async_kauf(self, posten: dict[str, Any], loeschen: str | None) -> dict[str, Any]:
         if loeschen:
@@ -666,8 +764,11 @@ def _finanzguru_lesen(inhalt: bytes, pfad: str) -> dict[str, Any]:
     roh = finanzguru.lesen(inhalt)
     buchungen = roh["buchungen"]
     stand = finanzguru.stand(buchungen, pfad)
-    return {"stand": stand, "anzahl": len(buchungen), "konten": len(finanzguru.konten(buchungen, stand)),
-            "auszuege": finanzguru.auszuege(buchungen, stand), "krypto": finanzguru.krypto_zahlungen(buchungen)}
+    konten = finanzguru.konten(buchungen, stand)
+    return {"stand": stand, "anzahl": len(buchungen), "konten": len(konten),
+            "konten_liste": [{f: k.get(f) for f in ("name", "von", "bis", "kontostand", "buchungen")} for k in konten],
+            "auszuege": finanzguru.auszuege(buchungen, stand), "krypto": finanzguru.krypto_zahlungen(buchungen),
+            "kapital": freistellung.kapital_buchungen(buchungen)}
 
 
 def _krypto_vertrag(kr: dict[str, Any], sparplan: dict[str, Any] | None, eingabe: dict[str, Any]) -> dict[str, Any]:

@@ -5,8 +5,10 @@
  * Rückfragen an Claude (je Befund, je Vertrag, allgemein) über den Dienst auftrag; beantwortet werden sie von der
  * geplanten Claude-Aufgabe des peBs Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und
  * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite).
+ * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
+ * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
  */
-const VERSION = "1.8.1";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -31,6 +33,7 @@ const TABS = [
   ["uebersicht", "Übersicht", "mdi:view-dashboard-outline"], ["vertraege", "Verträge", "mdi:file-document-multiple-outline"],
   ["pruefung", "Prüfung", "mdi:clipboard-check-outline"], ["diagramme", "Diagramme", "mdi:chart-bar"],
   ["fristen", "Fristen", "mdi:calendar-clock"], ["steuern", "Steuern", "mdi:bank-transfer"],
+  ["freistellung", "Freistellungsaufträge", "mdi:cash-check"],
   ["vermoegen", "Vermögen & Krypto", "mdi:piggy-bank-outline"], ["dokumente", "Dokumente", "mdi:folder-open-outline"],
   ["wissen", "Wissen", "mdi:lightbulb-on-outline"],
 ];
@@ -91,7 +94,17 @@ const RF_PLATZHALTER = {
   befund: "z. B. „Prüf in den Kontoauszügen, ob beide Verträge noch abgebucht werden.“",
   vertrag: "z. B. „Bis wann kann ich kündigen, und was steht in der Police zur Selbstbeteiligung?“",
   allgemein: "z. B. „Welche Verträge laufen doppelt oder können weg – und bis wann müsste ich kündigen?“",
+  thema: "z. B. „Bei welcher Bank wurde dieses Jahr Steuer einbehalten, und wie verteile ich die 2.000 € am besten?“",
 };
+// Freistellungsaufträge: Ampel und Prüfpunkte
+const FSA_STATUS = {
+  handeln: { text: "Handlungsbedarf", icon: "mdi:alert-circle", farbe: "#dc3c3d" },
+  pruefen: { text: "bitte prüfen", icon: "mdi:alert", farbe: "#f18a59" },
+  info: { text: "Hinweis", icon: "mdi:information-outline", farbe: "#8a8a8a" },
+  ok: { text: "passt", icon: "mdi:check-circle", farbe: "#0aac23" },
+};
+const FSA_REGEL = /^(fsa_|steuer_fsa)/;
+const prozent = (x) => `${fmtZahl(x, 1)} %`;
 const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
 
 class PebsVersicherungenKarte extends HTMLElement {
@@ -297,7 +310,8 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._spaeter = false;
     const offen = d ? this._offeneDokumente() : 0;
     const neu = d ? this._neueAntworten() : 0;
-    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span>${k === "dokumente" && offen ? `<span class="zaehler" title="${offen} offen">${offen}</span>` : ""}${k === "pruefung" && neu ? `<span class="zaehler gruen" title="${neu} neue ${neu === 1 ? "Antwort" : "Antworten"} von Claude">${neu}</span>` : ""}</button>`).join("");
+    const fsaOffen = d ? this._fsaBefunde().filter((b) => b.offen && b.schwere !== "info").length : 0;
+    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span>${k === "dokumente" && offen ? `<span class="zaehler" title="${offen} offen">${offen}</span>` : ""}${k === "pruefung" && neu ? `<span class="zaehler gruen" title="${neu} neue ${neu === 1 ? "Antwort" : "Antworten"} von Claude">${neu}</span>` : ""}${k === "freistellung" && fsaOffen ? `<span class="zaehler" title="${fsaOffen} zu prüfen">${fsaOffen}</span>` : ""}</button>`).join("");
     const zustand = status?.state || "–";
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
@@ -382,7 +396,14 @@ class PebsVersicherungenKarte extends HTMLElement {
       ],
       steuern: [
         "Was gehört wo in die Steuererklärung – Vorsorgeaufwand, Anlage KAP und SO, Altverträge, Betriebsrente, Wohnungsbauprämie –, wann und warum, dazu die Abgabefristen.",
-        "<b>Freistellungsaufträge</b>: Sparer-Pauschbetrag, eingetragen und noch frei, mit Vorschlag zur Verteilung. Kapitalerträge aus der Jahressteuerbescheinigung trägst du hier ein.",
+        "Freistellungsaufträge haben einen eigenen Tab – hier steht nur die Kurzfassung.",
+      ],
+      freistellung: [
+        "<b>Töpfe:</b> Ein Ehepaar hat zusammen 2.000 € Sparer-Pauschbetrag, jedes Kind eigene 1.000 €. Wer zu wem gehört, erkennt die Karte an den Kontonamen („Giro Max Erika“, „Sparbuch Lena“) – unten unter „Personen zuordnen“ lässt sich das ändern.",
+        "<b>Zahlen:</b> Zinsen, Dividenden und die einbehaltene Kapitalertragsteuer kommen aus dem Finanzguru-Export (bzw. peBs Kontoauszüge), je Konto, Bank und Jahr. Eigene Angaben – Aufträge, Erträge laut Jahressteuerbescheinigung – gehen vor.",
+        "<b>Passt noch alles?</b> Rot = Steuer einbehalten, obwohl der Pauschbetrag reicht; orange = prüfen (z. B. Auftrag noch nicht eingetragen); grün = passt. Befunde lassen sich wie in der Prüfung beantworten oder an Claude weitergeben; weitere Hinweise und was passt, stehen zugeklappt darunter.",
+        "<b>Vorschlag:</b> je Bank die erwarteten Erträge plus 25 % Puffer, auf 50 € aufgerundet; der Rest als Reserve dort, wo am meisten zu erwarten ist. „Übernehmen“ erst, wenn die Aufträge bei den Banken so erteilt sind.",
+        "Dazu künftige Erträge aus Verträgen (z. B. Auszahlung einer Unfallversicherung mit Beitragsrückgewähr), Alternativen (Kinder, NV-Bescheinigung, Steuer zurückholen …) und alle Regeln mit Quelle und Stand.",
       ],
       vermoegen: [
         "Rückkaufswerte, Guthaben und Bausparen mit ihrer Entwicklung.",
@@ -411,6 +432,11 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (knopf) knopf.hidden = s.value === (s.dataset.gespeichert || "");
     }));
     root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
+    // Freistellungsaufträge: Person dem Ehepaar zuordnen bzw. eigener Pauschbetrag – sofort speichern
+    root.querySelectorAll("select[data-rolle]").forEach((sel) => sel.addEventListener("change", async () => {
+      sel.disabled = true;
+      if (await this._dienst("freistellung_rolle", { person: sel.dataset.rolle, rolle: sel.value })) this._meldung("Gespeichert.");
+    }));
     // Rückfragen: Entwurf, Zeitpunkt und aufgeklappte Formulare über das Neuzeichnen hinweg behalten
     root.querySelectorAll("textarea[data-frage]").forEach((el) => el.addEventListener("input", () => { (this._entwurf[el.dataset.frage] ||= {}).text = el.value; }));
     root.querySelectorAll("select[data-wann]").forEach((el) => el.addEventListener("change", () => { (this._entwurf[el.dataset.wann] ||= {}).wann = el.value; }));
@@ -488,7 +514,12 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (!confirm("Vertrag entfernen bzw. ausblenden?")) return;
       return this._dienst("vertrag_loeschen", { vertrag_id: el.dataset.id });
     }
-    if (a === "fsa-loeschen") return this._dienst("freistellung_speichern", { bank: el.dataset.bank, loeschen: true });
+    if (a === "fsa-loeschen") {
+      if (!confirm(`Auftrag bei ${el.dataset.bank} entfernen?`)) return undefined;
+      return this._dienst("freistellung_speichern", { bank: el.dataset.bank, schluessel: el.dataset.schluessel, loeschen: true });
+    }
+    if (a === "fsa-vorschlag") return this._fsaVorschlag(el);
+    if (a === "ertrag-loeschen") return this._dienst("ertrag_speichern", { bank: el.dataset.bank, jahr: Number(el.dataset.jahr), ...(el.dataset.fuer ? { fuer: el.dataset.fuer } : {}) });
     if (a === "kauf-loeschen") return this._dienst("krypto_kauf_speichern", { loeschen: el.dataset.ref });
     if (a === "fragen") return this._fragen(el);
     if (["antwort-kopieren", "antwort-teilen", "als-aufgabe"].includes(a)) {
@@ -526,7 +557,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
   }
 
-  _bezugKey(bezug) { return bezug.art === "befund" || bezug.art === "vertrag" ? `${bezug.art}:${bezug.id}` : "allgemein"; }
+  _bezugKey(bezug) { return ["befund", "vertrag", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
 
   _auftraege() { return (this._d?.rueckfragen || {}).auftraege || []; }
 
@@ -548,6 +579,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (stunden) daten.stunden = Number(stunden);
     if (bezug.art === "befund") daten.befund_id = bezug.id;
     if (bezug.art === "vertrag") daten.vertrag_id = bezug.id;
+    if (bezug.art === "thema") daten.thema = bezug.id;
     el.disabled = true;
     const r = await this._dienstAntwort("auftrag", daten);
     el.disabled = false;
@@ -594,6 +626,7 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   _bezugText(bezug) {
     if (!bezug || bezug.art === "allgemein") return "Allgemeine Frage";
+    if (bezug.art === "thema") return `Zu <a data-tab="freistellung">${esc(bezug.titel || "Freistellungsaufträge")}</a>`;
     if (bezug.art === "vertrag") {
       const da = (this._d.vertraege || []).some((v) => v.id === bezug.id);
       return da ? `Zum Vertrag <a data-aktion="zu-vertrag" data-id="${esc(bezug.id)}">${esc(this._vertragName(bezug.id))}</a>` : `Zum Vertrag „${esc(bezug.titel || bezug.id)}“ (nicht mehr in der Übersicht)`;
@@ -670,6 +703,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       const v = (this._d.vertraege || []).find((y) => y.id === bezug.id);
       return { art: "Vertrag", titel: v?.name || bezug.titel || "Vertrag", vertrag: v };
     }
+    if (bezug.art === "thema") return { art: "Thema", titel: bezug.titel || "Freistellungsaufträge" };
     return { art: "", titel: "Allgemeine Frage" };
   }
 
@@ -889,11 +923,18 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (await this._dienst("vertrag_anlegen", daten)) this._meldung("Angelegt.");
     } else if (art === "fsa") {
       if (!w("bank")) return this._meldung("Bitte die Bank angeben.");
-      if (await this._dienst("freistellung_speichern", { bank: w("bank"), betrag: zahl("betrag") || 0, fuer: w("fuer") || "gemeinsam" })) this._meldung("Freistellungsauftrag gespeichert.");
+      const betrag = zahl("betrag");
+      if (betrag === undefined || Number.isNaN(betrag)) return this._meldung("Bitte den Betrag angeben (auch 0 ist möglich).");
+      const daten = { bank: w("bank"), betrag, fuer: w("fuer") || "gemeinsam" };
+      if (w("seit")) daten.seit = w("seit");
+      if (w("schluessel")) daten.schluessel = w("schluessel");
+      if (await this._dienst("freistellung_speichern", daten)) this._meldung("Freistellungsauftrag gespeichert.");
     } else if (art === "ertrag") {
       if (!w("bank") || !zahl("jahr")) return this._meldung("Bitte Bank und Jahr angeben.");
       const daten = { bank: w("bank"), jahr: zahl("jahr") };
       if (zahl("betrag") !== undefined) daten.betrag = zahl("betrag");
+      if (zahl("steuer") !== undefined) daten.steuer = zahl("steuer");
+      if (w("fuer") && w("fuer") !== "gemeinsam") daten.fuer = w("fuer");
       if (await this._dienst("ertrag_speichern", daten)) this._meldung("Gespeichert.");
     } else if (art === "kauf") {
       const daten = { datum: w("datum"), menge: zahl("menge"), art: w("art") || "kauf", waehrung: w("waehrung") || "BTC" };
@@ -1246,7 +1287,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${this._frageDetails({ art: "befund", id: b.id })}</div>`;
     return `<div class="befund ${b.offen ? "" : "erledigt"}">
       <div class="b-kopf">${this._schwere(b.schwere)}<b>${esc(b.titel)}</b></div>
-      <div class="b-zahlen">${b.ersparnis ? `<span class="spar">Ersparnis bis ${eur0(b.ersparnis)}/Jahr${b.ersparnis_art === "geschaetzt" ? " (geschätzt)" : ""}</span>` : ""}${b.mehrkosten ? `<span class="rauf">+${eur0(b.mehrkosten)}/Jahr</span>` : ""}${b.frist ? `<span class="frist">Frist ${datum(b.frist)}${tageBis(b.frist) >= 0 ? ` (in ${tageBis(b.frist)} Tagen)` : " (vorbei)"}</span>` : ""}${b.erstmals ? `<span class="seit">seit ${datum(b.erstmals)}</span>` : ""}</div>
+      <div class="b-zahlen">${b.ersparnis ? `<span class="spar">Ersparnis bis ${eur0(b.ersparnis)}/Jahr${b.ersparnis_art === "geschaetzt" ? " (geschätzt)" : ""}</span>` : ""}${b.mehrkosten ? `<span class="rauf">+${eur0(b.mehrkosten)}/Jahr</span>` : ""}${b.erstattung ? `<span class="spar">Erstattung möglich: ${eur(b.erstattung)}</span>` : ""}${b.frist ? `<span class="frist">Frist ${datum(b.frist)}${tageBis(b.frist) >= 0 ? ` (in ${tageBis(b.frist)} Tagen)` : " (vorbei)"}</span>` : ""}${b.erstmals ? `<span class="seit">seit ${datum(b.erstmals)}</span>` : ""}</div>
       <p>${esc(b.text)}</p>${b.tipp ? `<p class="tipp"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${esc(b.tipp)}</p>` : ""}
       ${!kompakt && vertraege ? `<div class="klein">Vertrag: ${vertraege}</div>` : ""}${this._quellen(b.quellen)}${antwortText}${this._auftraegeHtml({ art: "befund", id: b.id })}${knoepfe}</div>`;
   }
@@ -1368,27 +1409,220 @@ class PebsVersicherungenKarte extends HTMLElement {
   // ------------------------------------------------------------------ Tab: Steuern
 
   _tab_steuern() {
-    const st = this._d.steuern; const fsa = st.freistellung; const va = st.vorsorgeaufwand;
+    const st = this._d.steuern; const fsa = st.freistellung || {}; const va = st.vorsorgeaufwand;
     const aufgaben = (st.aufgaben || []).map((a) => `<div class="aufgabe"><b>${esc(a.was)}</b>
       <table class="fakten"><tr><th>Wo</th><td>${esc(a.wo)}</td></tr><tr><th>Wann</th><td>${esc(a.wann)}</td></tr><tr><th>Warum</th><td>${esc(a.warum)}</td></tr>${a.betrag !== null && a.betrag !== undefined ? `<tr><th>Betrag</th><td>${eur(a.betrag)}</td></tr>` : ""}${(a.positionen || []).length ? `<tr><th>Was genau</th><td>${a.positionen.map(esc).join("<br>")}</td></tr>` : ""}</table>
       ${this._quellen([this._d.quellen?.[a.q]].filter(Boolean))}</div>`).join("");
-    const fsaZeilen = (fsa.eingetragen || []).map((e) => `<tr><td>${esc(e.bank)}</td><td class="zahl">${eur0(e.betrag)}</td><td class="zahl">${e.genutzt !== null && e.genutzt !== undefined ? eur(e.genutzt) : "–"}</td><td>${esc(e.fuer || "")}</td><td><button class="knopf flach" data-aktion="fsa-loeschen" data-bank="${esc(e.bank)}">entfernen</button></td></tr>`).join("");
-    const plan = (fsa.plan || []).map((p) => `<tr><td>${esc(p.bank)}</td><td class="zahl">${p.erwartet_eur ? eur(p.erwartet_eur) : "–"}</td><td class="zahl">${p.vorschlag_eur !== null && p.vorschlag_eur !== undefined ? eur0(p.vorschlag_eur) : "?"}</td><td>${esc(p.grund)}</td></tr>`).join("");
     const vaZeilen = (va.positionen || []).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.abziehbar)}</td><td class="zahl">${p.betrag !== null && p.betrag !== undefined ? eur(p.betrag) : p.gesamt ? `<small>Anteil von ${eur(p.gesamt)}</small>` : "–"}</td><td><small>${esc(p.wo)}<br>${esc(p.warum)}</small></td></tr>`).join("");
-    const banken = [...new Set([...(fsa.eingetragen || []).map((e) => e.bank), ...(fsa.plan || []).map((p) => p.bank)])];
+    const fs = this._d.freistellung || {};
+    const ampel = FSA_STATUS[fs.bewertung] || FSA_STATUS.ok;
+    const kurz = (fs.inhaber || []).map((i) => `<li><b>${esc(i.name)}</b>: ${eur0(i.summe)} von ${eur0(i.grenze)} verteilt · ${esc(i.bewertung_text || "")}</li>`).join("");
     return `<div class="hinweis">${esc(st.hinweis)}</div>
       <h3>Freistellungsaufträge ${st.jahr}</h3>
-      <div class="kacheln">${this._kachel("Sparer-Pauschbetrag", eur0(fsa.grenze), st.veranlagung === "zusammen" ? "Zusammenveranlagung" : "Einzelveranlagung", "mdi:cash-check")}${this._kachel("Eingetragen", eur0(fsa.summe), `${fsa.eingetragen.length} Bank(en)`, "mdi:bank-check")}${this._kachel("Noch frei", eur0(fsa.frei), "nicht verteilt", "mdi:cash-plus")}</div>
-      ${fsaZeilen ? `<table class="liste-tab"><thead><tr><th>Bank</th><th>Auftrag</th><th>genutzt ${st.jahr}</th><th>für</th><th></th></tr></thead><tbody>${fsaZeilen}</tbody></table>` : ""}
-      <form data-form="fsa" class="formular reihe"><label>Bank<input name="bank" list="banken" placeholder="z. B. Hausbank"></label><label>Betrag (€)<input name="betrag" inputmode="decimal"></label><label>für<input name="fuer" value="gemeinsam"></label><button class="knopf" type="submit">Eintragen</button></form>
-      <datalist id="banken">${banken.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
-      ${plan ? `<h4>Vorschlag zur Verteilung</h4><table class="liste-tab"><thead><tr><th>Bank</th><th>erwartete Erträge</th><th>Vorschlag</th><th>Grund</th></tr></thead><tbody>${plan}</tbody></table><div class="klein">Noch nicht verplant: ${eur0(fsa.rest_ungeplant)} – am besten dort, wo die meisten Zinsen/Dividenden anfallen (Tagesgeld, Depot). Konten mit Guthaben und Zins legst du unter „Verträge“ an (Art Tages-/Festgeld oder Depot).</div>` : ""}
-      <ul class="klein">${(fsa.hinweise || []).map((h) => `<li>${esc(h)}</li>`).join("")}</ul>${this._quellen([this._d.quellen?.fsa].filter(Boolean))}
-      <details><summary>Kapitalerträge eintragen (aus der Jahressteuerbescheinigung)</summary><form data-form="ertrag" class="formular reihe"><label>Bank<input name="bank" list="banken"></label><label>Jahr<input name="jahr" inputmode="numeric" value="${st.jahr}"></label><label>Erträge (€)<input name="betrag" inputmode="decimal"></label><button class="knopf" type="submit">Speichern</button></form></details>
+      <div class="fsa-kurz"><span class="fsa-ampel" style="--f:${ampel.farbe}"><ha-icon icon="${ampel.icon}"></ha-icon>${esc(ampel.text)}</span>
+        <ul class="klein">${kurz || `<li>${eur0(fsa.summe)} von ${eur0(fsa.grenze)} verteilt</li>`}</ul>
+        <button class="knopf" data-tab="freistellung"><ha-icon icon="mdi:cash-check"></ha-icon><span>Zum Tab Freistellungsaufträge</span></button></div>
       <h3>Was gehört in die Steuererklärung – wo, wann, warum</h3>${aufgaben}
       <h3>Versicherungsbeiträge: absetzbar?</h3><div class="unter">${esc(va.hinweis)}</div>
       <table class="liste-tab"><thead><tr><th>Vertrag</th><th>absetzbar</th><th>Betrag</th><th>Wo / warum</th></tr></thead><tbody>${vaZeilen}</tbody></table>
       <h3>Steuer-Fristen</h3><ul class="klein">${(st.fristen || []).map((f) => `<li>${datum(f.datum)} – ${esc(f.titel)}${tageBis(f.datum) < 0 ? " <small>(vorbei)</small>" : ""}</li>`).join("")}</ul>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Freistellungsaufträge
+
+  _fsaBefunde() { return (this._d?.pruefung?.befunde || []).filter((b) => FSA_REGEL.test(b.regel || "")); }
+
+  _fsaAmpel(status, text) {
+    const a = FSA_STATUS[status] || FSA_STATUS.info;
+    return `<span class="fsa-ampel" style="--f:${a.farbe}"><ha-icon icon="${a.icon}"></ha-icon>${esc(text || a.text)}</span>`;
+  }
+
+  _fsaFuer(i) { return i.id === "paar" || i.id === "haushalt" ? "gemeinsam" : i.id; }
+
+  _jahreWerte(werte, jahre) {
+    const teile = jahre.filter((j) => (werte || {})[j] > 0.004).map((j) => `${j}: ${eur(werte[j])}`);
+    return teile.length ? teile.join(" · ") : "–";
+  }
+
+  _tab_freistellung() {
+    const fs = this._d.freistellung;
+    if (!fs) return '<div class="leer">Die Auswertung fehlt noch – bitte gleich noch einmal öffnen.</div>';
+    const j = fs.jahr;
+    const offen = (fs.pruefungen || []).filter((p) => ["handeln", "pruefen"].includes(p.status)).length;
+    const q = fs.quelle || {};
+    const quelle = q.art === "finanzguru" ? `Finanzguru-Export${q.datei ? ` ${esc(q.datei)}` : ""}` : q.art === "kontoauszuege" ? "peBs Kontoauszüge" : "";
+    const kopf = `<div class="fsa-kopf">${this._fsaAmpel(fs.bewertung, fs.bewertung === "ok" ? "Alles passt" : `${offen} ${offen === 1 ? "Punkt" : "Punkte"} zu prüfen`)}
+      <div class="klein">Sparer-Pauschbetrag ${j}: ${fs.veranlagung === "zusammen" ? "Ehepaar gemeinsam 2.000 €, Kinder je 1.000 €" : "je Person 1.000 €"}.${quelle ? ` Kapitalerträge aus ${quelle}${q.stand ? `, Stand ${datum(q.stand)}` : ""} (${q.posten || 0} Buchungen).` : " Noch keine Kontodaten."}</div></div>`;
+    const kacheln = `<div class="fsa-toepfe">${(fs.inhaber || []).map((i) => this._fsaTopfKachel(i, j)).join("")}</div>`;
+    return `${kopf}${kacheln}
+      ${this._fsaPruefung(fs)}
+      ${(fs.inhaber || []).map((i) => this._fsaInhaber(i, fs)).join("")}
+      ${this._fsaDiagramme(fs)}
+      ${this._fsaZukunft(fs)}
+      ${this._fsaAlternativen(fs)}
+      ${this._fsaWissen(fs)}
+      ${this._fsaEinstellungen(fs)}
+      ${this._d.rueckfragen ? `<h3>Rückfragen an Claude</h3>${this._auftraegeHtml({ art: "thema", id: "freistellung" })}<div class="knoepfe klein">${this._frageDetails({ art: "thema", id: "freistellung" }, "Frage an Claude zu Freistellungsaufträgen")}</div>` : ""}`;
+  }
+
+  _fsaTopfKachel(i, j) {
+    const g = i.grenze || 1;
+    const breite = (x) => `${Math.max(0, Math.min(100, (x / g) * 100))}%`;
+    const brutto = (i.brutto || {})[j] || 0;
+    const steuer = (i.steuer || {})[j] || 0;
+    return `<div class="fsa-topf">
+      <div class="fsa-topf-kopf"><b>${esc(i.name)}</b>${this._fsaAmpel(i.bewertung, i.bewertung_text)}</div>
+      <div class="klein">${i.art === "gemeinsam" ? "gemeinsamer Pauschbetrag" : "eigener Pauschbetrag"} ${eur0(i.grenze)}</div>
+      <div class="fsa-balken" title="Aufträge"><i style="width:${breite(i.summe)};background:${this._farben[0]}"></i></div>
+      <div class="fsa-zeile"><span>Aufträge</span><b>${eur0(i.summe)}</b></div>
+      <div class="fsa-balken" title="Erträge ${j}"><i style="width:${breite(brutto)};background:${this._farben[5]}"></i>${i.erwartet_jahr > brutto ? `<i class="erwartet" style="width:${breite(i.erwartet_jahr - brutto)};background:${this._farben[5]}"></i>` : ""}</div>
+      <div class="fsa-zeile"><span>Erträge ${j}${i.erwartet_jahr > brutto + 0.005 ? ` <small>(erwartet ${eur(i.erwartet_jahr)})</small>` : ""}</span><b>${eur(brutto)}</b></div>
+      <div class="fsa-zeile"><span>Steuer einbehalten ${j}</span><b class="${steuer > 0 ? "rot" : ""}">${eur(steuer)}</b></div>
+      <div class="fsa-zeile"><span>erwartet (12 Monate)</span><b>${eur(i.erwartet)}</b></div>
+    </div>`;
+  }
+
+  _fsaPruefung(fs) {
+    const befunde = this._fsaBefunde();
+    const offen = befunde.filter((b) => b.offen);
+    const beantwortet = befunde.filter((b) => !b.offen);
+    const mitBefund = new Set(befunde.map((b) => b.id));
+    const punkte = (fs.pruefungen || []).filter((p) => !p.befund || !mitBefund.has(p.befund));
+    const zeile = (p) => `<div class="fsa-punkt ${p.status}"><ha-icon icon="${(FSA_STATUS[p.status] || FSA_STATUS.info).icon}" style="color:${(FSA_STATUS[p.status] || FSA_STATUS.info).farbe}"></ha-icon><div><b>${esc(p.titel)}</b><div>${esc(p.text)}</div>${p.tipp ? `<div class="tipp klein"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${esc(p.tipp)}</div>` : ""}</div></div>`;
+    const wichtig = punkte.filter((p) => p.status === "handeln" || p.status === "pruefen");
+    const hinweise = punkte.filter((p) => p.status === "info");
+    const gut = punkte.filter((p) => p.status === "ok");
+    const nichts = !offen.length && !wichtig.length;
+    return `<h3>Passt noch alles?</h3>
+      ${nichts ? '<div class="fsa-punkt ok"><ha-icon icon="mdi:check-circle-outline" style="color:#0aac23"></ha-icon><div><b>Nichts zu tun</b><div>Keine einbehaltene Steuer und keine offenen Punkte bei den Freistellungsaufträgen.</div></div></div>' : ""}
+      ${offen.map((b) => this._befund(b)).join("")}
+      ${wichtig.map(zeile).join("")}
+      ${hinweise.length ? `<details class="fsa-gut"><summary>Weitere Hinweise (${hinweise.length})</summary>${hinweise.map(zeile).join("")}</details>` : ""}
+      ${gut.length ? `<details class="fsa-gut"><summary>Was passt (${gut.length})</summary>${gut.map(zeile).join("")}</details>` : ""}
+      ${beantwortet.length ? `<details class="erledigt-liste"><summary>Beantwortet (${beantwortet.length})</summary>${beantwortet.map((b) => this._befund(b)).join("")}</details>` : ""}`;
+  }
+
+  _fsaInhaber(i, fs) {
+    const j = fs.jahr;
+    const jahre = [j - 1, j];
+    const banken = (i.banken || []).map((b) => this._fsaBank(b, i, j, jahre)).join("");
+    const vorschlag = (i.banken || []).filter((b) => b.vorschlag || b.auftrag);
+    const aenderung = vorschlag.some((b) => Math.abs((b.vorschlag || 0) - (b.auftrag || 0)) >= 1);
+    const vorschlagText = vorschlag.map((b) => `${esc(b.bank_name)} ${eur0(b.vorschlag)}${b.reserve ? " <small>(inkl. Reserve)</small>" : ""}`).join(" · ");
+    const erstattung = (i.erstattung || []).map((e) => `<li>${e.jahr}: ${eur(e.betrag)} – ${esc(e.wie)}${e.frist && !String(e.wie).includes(datum(e.frist)) ? ` <small>(bis ${datum(e.frist)})</small>` : ""}</li>`).join("");
+    const bankListe = [...new Set([...(fs.inhaber || []).flatMap((x) => (x.banken || []).map((b) => b.bank_name))])];
+    return `<section class="fsa-inhaber"><h3>${esc(i.name)} <small>${i.art === "gemeinsam" ? "gemeinsam" : "eigener Pauschbetrag"} · ${eur0(i.grenze)}</small> ${this._fsaAmpel(i.bewertung, i.bewertung_text)}</h3>
+      ${banken || '<div class="leer klein">Keine Banken mit Erträgen oder Aufträgen bekannt.</div>'}
+      ${vorschlag.length ? `<div class="fsa-vorschlag"><div><b>Vorschlag:</b> ${vorschlagText} = ${eur0(i.vorschlag_summe)}${i.ueber_grenze ? ' <span class="rot">– die erwarteten Erträge liegen über dem Pauschbetrag</span>' : ""}</div>
+        <div class="klein">Je Bank die erwarteten Erträge plus 25 % Puffer (aufgerundet auf 50 €); ${i.reserve_bei ? "der Rest des Pauschbetrags als Reserve dort, wo am meisten zu erwarten ist – Aufträge lassen sich jederzeit ändern." : "Aufträge lassen sich jederzeit ändern."}</div>
+        ${aenderung ? `<button class="knopf flach" data-aktion="fsa-vorschlag" data-inhaber="${esc(i.id)}" title="Erst übernehmen, wenn die Aufträge bei den Banken so erteilt sind"><ha-icon icon="mdi:check-all"></ha-icon><span>Bei den Banken so erteilt – übernehmen</span></button>` : '<div class="klein gruen">Die eingetragenen Aufträge entsprechen dem Vorschlag.</div>'}</div>` : ""}
+      ${erstattung ? `<div class="fsa-erstattung"><b>Steuer zurückholen</b><ul class="klein">${erstattung}</ul></div>` : ""}
+      <details class="neu"><summary><ha-icon icon="mdi:plus"></ha-icon> Auftrag für ${esc(i.name)} eintragen</summary>
+        <form data-form="fsa" class="formular reihe"><label>Bank<input name="bank" list="fsa-banken-${esc(i.id)}" placeholder="z. B. Musterbank"></label><label>Betrag (€)<input name="betrag" inputmode="decimal"></label><label>gültig seit<input name="seit" type="date"></label><input type="hidden" name="fuer" value="${esc(this._fsaFuer(i))}"><button class="knopf" type="submit">Eintragen</button></form>
+        <datalist id="fsa-banken-${esc(i.id)}">${bankListe.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
+        <div class="klein">Den Betrag zeigt das Online-Banking (meist unter „Steuern“ oder „Freistellungsauftrag“) bzw. die Jahressteuerbescheinigung.</div></details>
+    </section>`;
+  }
+
+  _fsaBank(b, i, j, jahre) {
+    const st = FSA_STATUS[b.status === "ok" ? "ok" : b.status.startsWith("steuer_") ? (Math.max((b.steuer || {})[j] || 0, (b.steuer || {})[j - 1] || 0) >= 5 ? "handeln" : "pruefen") : b.status === "ohne_auftrag" || b.status === "fast_voll" ? "pruefen" : "info"];
+    const a = (b.auftraege || [])[0];
+    const konten = (b.konten || []).map((k) => `${esc(k.konto)}${k.leer ? " <small>(leer)</small>" : ""}`).join(" · ");
+    const posten = (b.posten || []).map((p) => `<tr><td>${datum(p.datum)}</td><td>${esc(p.konto)}</td><td>${esc({ zins: "Zinsen", dividende: "Dividende", ausschuettung: "Ausschüttung", steuer: "Steuer", vorabpauschale: "Vorabpauschale", erstattung: "Erstattung" }[p.art] || p.art)}</td><td class="zahl">${p.brutto ? eur(p.brutto * (p.anteil ?? 1)) : ""}</td><td class="zahl">${p.steuer ? eur(p.steuer * (p.anteil ?? 1)) : ""}</td><td><small>${esc(p.text || "")}</small></td></tr>`).join("");
+    const manuell = Object.entries(b.manuell || {}).map(([jahr, m]) => `<li>${jahr}: ${eur(m.betrag)}${m.steuer !== null && m.steuer !== undefined ? `, Steuer ${eur(m.steuer)}` : ""} <button class="knopf flach" data-aktion="ertrag-loeschen" data-bank="${esc(m.bank || b.bank_name)}" data-jahr="${jahr}" data-fuer="${esc(m.fuer || "")}">entfernen</button></li>`).join("");
+    return `<div class="fsa-bank" style="--f:${st.farbe}">
+      <div class="fsa-bank-kopf"><ha-icon icon="${st.icon}" style="color:${st.farbe}"></ha-icon><b>${esc(b.bank_name)}</b><span class="fsa-auftrag">${b.auftrag ? `Auftrag ${eur0(b.auftrag)}${b.seit ? ` <small>seit ${datum(b.seit)}</small>` : ""}` : "<small>kein Auftrag eingetragen</small>"}</span></div>
+      <div class="fsa-zahlen klein"><span>Erträge: ${this._jahreWerte(b.brutto, jahre)}</span><span>Steuer einbehalten: <span class="${Object.values(b.steuer || {}).some((x) => x > 0) ? "rot" : ""}">${this._jahreWerte(b.steuer, jahre)}</span></span><span>erwartet: ${eur(b.erwartet)} <small>(${esc(b.erwartet_grund || "")})</small></span></div>
+      <div class="fsa-text">${esc(b.text || "")}</div>
+      <div class="fsa-aktion klein"><b>Vorschlag:</b> ${esc(b.aktion || "")}${b.reserve && !String(b.aktion || "").includes("Reserve") ? " <small>(inkl. Reserve)</small>" : ""}</div>
+      ${konten ? `<div class="klein">Konten: ${konten}</div>` : ""}
+      ${(b.vertraege || []).length ? `<div class="klein">Verträge: ${b.vertraege.map((v) => `<a data-aktion="zu-vertrag" data-id="${esc(v.vertrag)}">${esc(v.name || v.vertrag)}</a>`).join(", ")}</div>` : ""}
+      ${manuell ? `<div class="klein">Von Hand eingetragen:<ul class="klein">${manuell}</ul></div>` : ""}
+      <details class="bearbeiten"><summary><ha-icon icon="mdi:pencil-outline"></ha-icon> ${a ? "Auftrag ändern" : "Auftrag eintragen"}${posten ? " · Buchungen" : ""}</summary>
+        <form data-form="fsa" class="formular reihe"><label>Bank<input name="bank" value="${esc(a?.bank || b.bank_name)}"></label><label>Betrag (€)<input name="betrag" inputmode="decimal" value="${a ? esc(a.betrag) : ""}" placeholder="${esc(b.vorschlag || "")}"></label><label>gültig seit<input name="seit" type="date" value="${esc(a?.seit || "")}"></label><input type="hidden" name="fuer" value="${esc(a?.fuer || this._fsaFuer(i))}"><input type="hidden" name="schluessel" value="${esc(a?.schluessel || "")}"><button class="knopf" type="submit">Speichern</button>${a ? `<button class="knopf flach rot" type="button" data-aktion="fsa-loeschen" data-bank="${esc(a.bank)}" data-schluessel="${esc(a.schluessel)}">Entfernen</button>` : ""}</form>
+        ${posten ? `<table class="liste-tab"><thead><tr><th>Datum</th><th>Konto</th><th>Art</th><th>Ertrag</th><th>Steuer</th><th>Text</th></tr></thead><tbody>${posten}</tbody></table>` : ""}
+      </details>
+    </div>`;
+  }
+
+  async _fsaVorschlag(el) {
+    const i = (this._d.freistellung?.inhaber || []).find((x) => x.id === el.dataset.inhaber);
+    if (!i) return;
+    const aenderungen = (i.banken || []).filter((b) => (b.vorschlag || b.auftrag) && Math.abs((b.vorschlag || 0) - (b.auftrag || 0)) >= 1);
+    if (!aenderungen.length) return;
+    const liste = aenderungen.map((b) => `• ${b.bank_name}: ${eur0(b.vorschlag)}`).join("\n");
+    if (!confirm(`Sind die Aufträge für ${i.name} bei den Banken so erteilt?\n\n${liste}\n\nDann trage ich sie hier so ein.`)) return;
+    el.disabled = true;
+    for (const [n, b] of aenderungen.entries()) {
+      const a = (b.auftraege || [])[0];
+      const daten = { bank: a?.bank || b.bank_name, betrag: b.vorschlag || 0, fuer: a?.fuer || this._fsaFuer(i) };
+      if (a?.schluessel) daten.schluessel = a.schluessel;
+      if (!(await this._dienst("freistellung_speichern", daten, n === aenderungen.length - 1))) return;
+    }
+    this._meldung("Übernommen.");
+  }
+
+  _fsaDiagramme(fs) {
+    const inhaber = (fs.inhaber || []).filter((i) => Object.values(i.brutto || {}).some((x) => x > 0) || Object.values(i.steuer || {}).some((x) => x > 0));
+    if (!inhaber.length) return "";
+    const jahre = fs.jahre || [];
+    const reihen = inhaber.map((i, n) => ({ name: i.name, farbe: this._farben[n % 8], werte: jahre.map((j) => (i.brutto || {})[j] || 0) }));
+    const steuer = inhaber.map((i, n) => ({ name: i.name, farbe: this._farben[n % 8], werte: jahre.map((j) => (i.steuer || {})[j] || 0) }));
+    const kurz = (v) => (v >= 100 ? eur0(v) : eur(v));
+    const tip = (i) => `<br><small>${inhaber.map((x) => `${esc(x.name)}: Steuer ${eur((x.steuer || {})[jahre[i]] || 0)}`).join("<br>")}</small>`;
+    const zeigeSteuer = steuer.some((r) => r.werte.some((x) => x > 0));
+    return `<h3>Kapitalerträge je Jahr</h3><div class="unter">Zinsen, Dividenden und Ausschüttungen (brutto) laut Konto bzw. eigener Angabe – der Pauschbetrag liegt bei ${(fs.inhaber || []).map((i) => `${esc(i.name)} ${eur0(i.grenze)}`).join(", ")}.</div>
+      ${this._saeulen({ labels: jahre.map(String), reihen, kurz, tipZusatz: tip, hoehe: 200 })}${this._legende(reihen.map((r) => [r.name, r.farbe]))}
+      ${zeigeSteuer ? `<h4>Einbehaltene Steuer je Jahr</h4>${this._saeulen({ labels: jahre.map(String), reihen: steuer, kurz, hoehe: 160 })}` : ""}
+      ${this._tabelle(["Jahr", ...inhaber.flatMap((i) => [`${i.name} Erträge`, `${i.name} Steuer`])], jahre.map((j) => [j, ...inhaber.flatMap((i) => [eur((i.brutto || {})[j] || 0), eur((i.steuer || {})[j] || 0)])]))}`;
+  }
+
+  _fsaZukunft(fs) {
+    const z = fs.zukunft || [];
+    if (!z.length) return "";
+    const marke = (x) => (x.fsa === true ? '<span class="chip st-unklar">Auftrag nötig</span>' : x.fsa === "pruefen" ? '<span class="chip st-unklar">prüfen</span>' : '<span class="chip st-aktiv">kein Auftrag nötig</span>');
+    return `<h3>Was künftig kommt</h3><div class="fristen">${z.map((x) => `<div class="frist-zeile"><div class="f-datum">${x.datum ? datum(x.datum) : "–"}${x.datum ? `<small>${tageBis(x.datum) >= 0 ? `in ${Math.round(tageBis(x.datum) / 30.4)} Monaten` : "vorbei"}</small>` : ""}</div><div><b>${esc(x.titel)}</b> ${marke(x)}<div class="klein">${esc(x.text || "")}</div>${x.tipp ? `<div class="klein">${esc(x.tipp)}</div>` : ""}${x.vertrag && x.vertrag !== "krypto" ? `<a class="klein" data-aktion="zu-vertrag" data-id="${esc(x.vertrag)}">zum Vertrag</a>` : x.vertrag === "krypto" ? '<a class="klein" data-tab="vermoegen">zu Vermögen &amp; Krypto</a>' : ""}</div></div>`).join("")}</div>`;
+  }
+
+  _fsaAlternativen(fs) {
+    const alle = fs.alternativen || [];
+    if (!alle.length) return "";
+    const karte = (a) => `<div class="wissen ${a.betrifft ? "betrifft" : ""}"><b>${esc(a.titel)}</b>${a.betrifft ? ' <span class="chip st-aktiv">betrifft euch</span>' : ""}${a.warum ? `<div class="klein">${esc(a.warum)}</div>` : ""}<p>${esc(a.text)}</p>${this._quellen((a.q || []).map((k) => this._d.quellen?.[k]).filter(Boolean))}</div>`;
+    const ja = alle.filter((a) => a.betrifft);
+    const nein = alle.filter((a) => !a.betrifft);
+    return `<h3>Alternativen und Möglichkeiten</h3><div class="unter">Sachlich, mit Quellen – keine Steuerberatung.</div>
+      <div class="wissen-liste">${ja.map(karte).join("")}</div>
+      ${nein.length ? `<details><summary>Weitere Möglichkeiten (${nein.length})</summary><div class="wissen-liste">${nein.map(karte).join("")}</div></details>` : ""}`;
+  }
+
+  _fsaWissen(fs) {
+    const w = fs.wissen || [];
+    if (!w.length) return "";
+    return `<details class="fsa-wissen"><summary>Regeln und aktuelle Werte (Stand ${esc(String(fs.stand_wissen || "").replace(/^(\d{4})-(\d{2})$/, "$2/$1"))})</summary><div class="wissen-liste">${w.map((x) => `<div class="wissen"><b>${esc(x.titel)}</b><p>${esc(x.text)}</p>${this._quellen((x.q || []).map((k) => this._d.quellen?.[k]).filter(Boolean))}</div>`).join("")}</div></details>`;
+  }
+
+  _fsaEinstellungen(fs) {
+    const rollen = { "": "automatisch", paar: "Ehepaar (gemeinsam)", eigen: "eigener Pauschbetrag", aus: "nicht berücksichtigen" };
+    const eingabe = this._d.eingaben?.freistellung_rollen || {};
+    const personen = (fs.personen || []).map((p) => {
+      const gewaehlt = typeof eingabe[p.id] === "object" ? eingabe[p.id]?.rolle || "" : eingabe[p.id] || "";
+      const jetzt = { paar: "Ehepaar", eigen: "eigener Pauschbetrag", aus: "nicht berücksichtigt" }[p.rolle] || p.rolle;
+      return `<div class="fsa-person"><span><b>${esc(p.name || p.id)}</b><br><small>${esc(jetzt)}${p.auto && p.grund ? ` – ${esc(p.grund)}` : ""}</small></span><select data-rolle="${esc(p.id)}">${Object.entries(rollen).map(([k, t]) => `<option value="${k}" ${k === gewaehlt ? "selected" : ""}>${esc(k ? t : `${t} (${jetzt})`)}</option>`).join("")}</select></div>`;
+    }).join("");
+    const inhaber = fs.inhaber || [];
+    const banken = [...new Set(inhaber.flatMap((i) => (i.banken || []).map((b) => b.bank_name)))];
+    const konten = (fs.konten || []).map((k) => [esc(k.konto), esc(k.bank), esc(k.inhaber || ""), eur(k.brutto_vorjahr), eur(k.brutto_jahr), eur(k.steuer_vorjahr), eur(k.steuer_jahr), k.kontostand !== null && k.kontostand !== undefined ? `${eur(k.kontostand)}${k.leer ? " (leer)" : ""}` : "–"]);
+    return `<h3>Einstellungen und Daten</h3>
+      <details><summary>Personen zuordnen (${(fs.personen || []).length})</summary><div class="klein">Ein Ehepaar teilt sich den Pauschbetrag, Kinder haben einen eigenen. Erkannt wird das an den Kontonamen; hier lässt es sich festlegen.</div><div class="fsa-personen">${personen || '<div class="leer klein">In der Integration sind keine Personen eingerichtet.</div>'}</div></details>
+      <details><summary>Kapitalerträge von Hand eintragen (z. B. Jahressteuerbescheinigung)</summary>
+        <form data-form="ertrag" class="formular reihe"><label>Für<select name="fuer">${inhaber.map((i) => `<option value="${esc(this._fsaFuer(i))}">${esc(i.name)}</option>`).join("")}</select></label><label>Bank<input name="bank" list="fsa-banken-alle"></label><label>Jahr<input name="jahr" inputmode="numeric" value="${fs.jahr - 1}"></label><label>Erträge (€)<input name="betrag" inputmode="decimal"></label><label>Steuer einbehalten (€)<input name="steuer" inputmode="decimal"></label><button class="knopf" type="submit">Speichern</button></form>
+        <datalist id="fsa-banken-alle">${banken.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
+        <div class="klein">Gehen vor den Buchungen – für Banken, die Finanzguru nicht kennt, oder wenn die Jahressteuerbescheinigung anders rechnet.</div></details>
+      ${konten.length ? `<details><summary>Konten mit Kapitalerträgen (${konten.length})</summary>${this._tabelleOffen(["Konto", "Bank", "Person", `Erträge ${fs.jahr - 1}`, `Erträge ${fs.jahr}`, `Steuer ${fs.jahr - 1}`, `Steuer ${fs.jahr}`, "Kontostand"], konten)}</details>` : ""}`;
+  }
+
+  _tabelleOffen(kopf, zeilen) {
+    return `<table class="liste-tab"><thead><tr>${kopf.map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${zeilen.map((z) => `<tr>${z.map((x, i) => `<td class="${i > 2 ? "zahl" : ""}">${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
 
   // ------------------------------------------------------------------ Tab: Vermögen & Krypto
@@ -1670,6 +1904,27 @@ class PebsVersicherungenKarte extends HTMLElement {
       .pebs-hilfe-text { font-size: 13px; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
       .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
       .pebs-hilfe-text p { margin: 6px 0 0; } .pebs-hilfe-text b { font-weight: 600; }
+      .fsa-ampel { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--f); border: 1px solid var(--f); border-radius: 12px; padding: 1px 8px 1px 4px; white-space: nowrap; vertical-align: middle; }
+      .fsa-ampel ha-icon { --mdc-icon-size: 16px; }
+      .fsa-kopf { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; } .fsa-kopf .klein { flex: 1 1 260px; }
+      .fsa-kurz { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+      .fsa-toepfe { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+      .fsa-topf { border: 1px solid var(--rand); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+      .fsa-topf-kopf { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; } .fsa-topf-kopf b { font-size: 15px; }
+      .fsa-balken { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink2) 15%, transparent); overflow: hidden; display: flex; margin-top: 4px; }
+      .fsa-balken i { display: block; height: 100%; } .fsa-balken i.erwartet { opacity: .35; }
+      .fsa-zeile { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink2); } .fsa-zeile b { color: var(--ink); font-variant-numeric: tabular-nums; }
+      .fsa-punkt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+      .fsa-punkt > ha-icon { --mdc-icon-size: 20px; flex: none; margin-top: 1px; } .fsa-punkt .tipp { margin-top: 4px; } .fsa-punkt .tipp ha-icon { --mdc-icon-size: 15px; }
+      .fsa-inhaber h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .fsa-inhaber h3 small { font-weight: 400; }
+      .fsa-bank { border: 1px solid var(--rand); border-left: 4px solid var(--f); border-radius: 12px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+      .fsa-bank-kopf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .fsa-bank-kopf ha-icon { --mdc-icon-size: 18px; }
+      .fsa-auftrag { margin-left: auto; font-variant-numeric: tabular-nums; }
+      .fsa-zahlen { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 4px 0; } .fsa-text { margin: 2px 0; } .fsa-aktion { margin: 2px 0 4px; }
+      .fsa-vorschlag, .fsa-erstattung { background: color-mix(in srgb, var(--akzent) 7%, transparent); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+      .fsa-personen { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; } .fsa-person { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rand); padding: 4px 0; }
+      .wissen.betrifft { border-color: color-mix(in srgb, #0aac23 55%, transparent); }
+      details.fsa-gut > summary, details.fsa-wissen > summary { margin: 8px 0; }
     `;
   }
 }

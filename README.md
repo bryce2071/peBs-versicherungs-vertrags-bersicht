@@ -57,8 +57,9 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Beitragsrückgewähr (garantierte Leistung gegen Einzahlungen), Fondspolicen (Kosten, Policendarlehen), Bausparen,
   Betriebsrente (Arbeitgeberzuschuss), Krypto-Gebühren. Jeder Befund lässt sich beantworten („ist so gewollt“,
   „habe ich geändert“, Notiz) und bleibt im Verlauf.
-- **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“) und allgemein (oben in
-  der Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
+- **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“), zu den
+  Freistellungsaufträgen (im eigenen Tab) und allgemein (oben in der Prüfung) eine Frage oder einen Auftrag an Claude
+  stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
   morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
   [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; den
   Sofort-Start übernimmt der Assistent ab 1.4.0 mit `pebs_assistent.claude_starten` – mit Sammelpause und erst nach
@@ -74,8 +75,24 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   vorausgefüllt mit Befund bzw. Vertrag, Frage, kompletter Antwort, Vorschlägen und Quellen – ergänzen, speichern.
   Danach steht unter der Antwort ein Link, der direkt zur Aufgabe springt.
 - **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
-  Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen, **Freistellungsaufträge** mit Überwachung und
-  Vorschlag zur Verteilung des Sparer-Pauschbetrags.
+  Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen und eine Kurzfassung der Freistellungsaufträge.
+- **Freistellungsaufträge (eigener Tab):** Je Sparer-Pauschbetrag („Topf“) – Ehepaar gemeinsam 2.000 €, jedes Kind
+  bzw. jede weitere Person 1.000 € – die Aufträge je Bank, die Kapitalerträge (Zinsen, Dividenden, Ausschüttungen) und
+  die einbehaltene Kapitalertragsteuer je Jahr. Die Erträge kommen aus dem Finanzguru-Export bzw. aus
+  [peBs Kontoauszüge](https://github.com/bryce2071/peBs-kontoauszuege) (Dienst `buchungen`, nur lesend), Erträge laut
+  Jahressteuerbescheinigung lassen sich von Hand eintragen und gehen vor. Wem ein Konto gehört, zeigt der Kontoname
+  (Vornamen); wer zum Ehepaar gehört und wer einen eigenen Pauschbetrag hat, lässt sich festlegen.
+  **Passt noch alles?** prüft je Bank: Steuer einbehalten ohne Auftrag oder trotz Auftrag, Auftrag zu klein, fast
+  aufgebraucht oder ungenutzt, Erträge ohne eingetragenen Auftrag, Summe über dem Pauschbetrag, veraltete Kontodaten –
+  als Befunde mit Frist (Auftrag fürs laufende Jahr bis 31.01. des Folgejahres, die Bank erstattet dann selbst).
+  **Vorschlag:** erwartete Erträge der nächsten zwölf Monate (ohne Zinsen von inzwischen leeren Konten, mit
+  Vorabpauschale für Fonds) plus 25 % Puffer, der Rest als Reserve – mit einem Tipp übernehmen, sobald die Aufträge
+  bei den Banken so erteilt sind. Dazu: **Steuer zurückholen** (laufendes Jahr über die Bank, ältere Jahre über die
+  Steuererklärung, für Kinder mit einer eigenen – bis zu vier Jahre rückwirkend), Erträge und Steuer je Jahr als
+  Diagramm, **was künftig kommt** (Auszahlungen von Versicherungen mit Kapitalertrag, Vorabpauschale, was keinen
+  Auftrag braucht), **Alternativen** (eigener Auftrag je Kind, NV-Bescheinigung, gemeinsamer Auftrag und
+  Verlustverrechnung, Verlustbescheinigung, Zinstermine, Fonds, Günstigerprüfung, Krypto und Auslandskonten – was euch
+  betrifft, steht vorn) und die Regeln mit aktuellen Werten und Quellen.
 - **Krypto:** jede Kaufrate einzeln mit Haltefrist (steuerfrei nach einem Jahr), Wert, Gewinn/Verlust, Gebühren und
   Vergleich mit dem Orderbuch, Verkäufe nach FIFO mit Freigrenze, Belohnungen. Käufe kommen aus den
   Kaufbestätigungen von Coinbase per Mail (IMAP, nur lesend) oder von Hand.
@@ -110,7 +127,7 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 | `sensor.pebs_versicherungen_naechste_frist` | nächste wichtige Frist |
 | `sensor.pebs_versicherungen_vorsorgevermoegen` | Rückkaufswerte, Guthaben, Krypto |
 | `sensor.pebs_versicherungen_krypto_wert` | Krypto-Wert in Euro (Attribute: Bestand, Gewinn, Gebühren, Haltefrist) |
-| `sensor.pebs_versicherungen_freistellung_frei` | noch nicht verteilter Sparer-Pauschbetrag |
+| `sensor.pebs_versicherungen_freistellung_frei` | noch nicht verteilter Sparer-Pauschbetrag (Attribute: Aufträge, Bewertung, je Person Pauschbetrag, Erträge, Steuer) |
 | `sensor.pebs_versicherungen_status` | Status der Quellen und letzter Lauf, offene Rückfragen, neue Antworten |
 | `button.pebs_versicherungen_aktualisieren` | Dokumente jetzt neu holen |
 | `calendar.pebs_versicherungen_fristen` | alle Fristen als Kalender |
@@ -120,7 +137,9 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 `aktualisieren`, `daten` (Ergebnis als Antwort – ganz oder nur bestimmte Teile und Felder), `vertrag_speichern` (eigene Angaben: Personen, Status,
 Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_anlegen` (z. B. Tagesgeld, Depot,
 Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
-`freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
+`freistellung_speichern` (Auftrag je Bank und Person, `fuer`: `gemeinsam` oder `person.…`), `freistellung_rolle`
+(Person: Ehepaar, eigener Pauschbetrag oder nicht berücksichtigen), `ertrag_speichern` (Kapitalerträge und Steuer laut
+Jahressteuerbescheinigung), `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
 vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung), `auftrag` (Rückfrage an
 Claude stellen, abbrechen, entfernen, Vorschlag übernehmen, daraus angelegte Aufgabe merken). Für die Claude-Aufgabe: `offene_auftraege` (fällige
 Rückfragen mit Befund, Verträgen und früheren Antworten; mit `nur_anzahl` nur die Zahl), `dokument_lesen` (Text eines
@@ -130,8 +149,9 @@ Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und
 
 Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
 die Dokumenttexte – von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
-Verwendungszweck ohne Referenzen). Der Finanzguru-Export wird nur im Arbeitsspeicher ausgewertet und nicht
-gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen. Für Rückfragen bekommt die Claude-Aufgabe
+Verwendungszweck ohne Referenzen). Der Finanzguru-Export und die Buchungen aus peBs Kontoauszüge werden nur im
+Arbeitsspeicher ausgewertet und nicht gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen.
+Gespeichert werden nur eigene Angaben (Freistellungsaufträge, Erträge von Hand, Zuordnung der Personen). Für Rückfragen bekommt die Claude-Aufgabe
 die betroffenen Vertragsdaten und auf Anfrage den Text eines Vertragsdokuments – IBANs und lange Nummern (Konto-,
 Kartennummern) sind darin unkenntlich gemacht, Vertragsnummern bleiben. Claude ändert nichts selbst; Vorschläge
 übernimmt man in der Karte. Das Repository enthält nur erfundene Beispieldaten.

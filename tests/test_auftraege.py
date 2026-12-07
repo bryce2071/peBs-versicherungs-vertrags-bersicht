@@ -12,7 +12,7 @@ from ha_attrappe import UHR, ZEITZONE, Eintrag, FakeHass, ServiceValidationError
 
 ha_attrappe.installieren()
 
-from custom_components.pebs_versicherungen import auftraege  # noqa: E402
+from custom_components.pebs_versicherungen import auftraege, rueckfragen  # noqa: E402
 from custom_components.pebs_versicherungen.const import ASSISTENT_SENSOR  # noqa: E402
 from test_rueckfragen import BEFUND, ERGEBNIS  # noqa: E402
 
@@ -140,6 +140,27 @@ def test_ohne_token_ohne_assistent_und_mit_dem_naechsten_lauf():
         assert "nicht eingerichtet" in erg["hinweis"]
         await hass.zeit_vor(minutes=1)
         assert starts == [] and r.anzeige()["assistent"]["naechster_lauf"] == ""
+
+    laufen(ablauf())
+
+
+def test_rueckfrage_zum_thema_freistellung():
+    async def ablauf():
+        _, u, r, starts = _aufbau()
+        u.ergebnis["freistellung"] = {"jahr": 2026, "bewertung": "ok", "inhaber": [], "pruefungen": [],
+                                      "zukunft": []}
+        erg = await r.async_auftrag({"thema": "freistellung", "text": "Passt die Verteilung?", "wann": "lauf"})
+        assert erg["hinweis"] == ("Claude beantwortet die Frage beim nächsten geplanten Lauf (heute 19:33) – die "
+                                  "Antwort erscheint im Tab „Freistellungsaufträge“.")
+        a = r.liste[-1]
+        assert a["bezug"] == {"art": "thema", "id": "freistellung", "titel": "Freistellungsaufträge"}
+        assert rueckfragen.bezug_schluessel(a["bezug"]) == "thema:freistellung"
+        a["faellig"] = UHR.jetzt.isoformat()
+        a["status"] = "faellig"
+        offen = await r.async_offene({})
+        k = offen["auftraege"][0]
+        assert k["bezug"]["art"] == "thema" and k["thema"] == "Freistellungsaufträge"
+        assert k["freistellung"]["jahr"] == 2026 and starts == []
 
     laufen(ablauf())
 

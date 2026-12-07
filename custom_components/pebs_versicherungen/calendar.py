@@ -41,8 +41,11 @@ class Fristen(CalendarEntity):
         aus = []
         for f in ((self.u.ergebnis or {}).get("diagramme") or {}).get("fristen") or []:
             tag = dt.date.fromisoformat(f["datum"])
+            # ohne Vertrag (Steuertermine) gehört der Titel dazu – sonst wären zwei Termine am selben Tag gleich
+            uid = (f"{f['art']}:{f.get('vertrag')}:{f['datum']}" if f.get("vertrag")
+                   else f"{f['art']}:{f['datum']}:{f['titel'][:60]}")
             aus.append(CalendarEvent(start=tag, end=tag + dt.timedelta(days=1), summary=f["titel"],
-                                     description=f.get("text") or "", uid=f"{f['art']}:{f.get('vertrag')}:{f['datum']}"))
+                                     description=f.get("text") or "", uid=uid))
         return aus
 
     @property

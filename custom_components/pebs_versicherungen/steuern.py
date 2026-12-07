@@ -1,17 +1,16 @@
-"""Steuern (ohne Home Assistant): was aus den Verträgen in die Steuererklärung gehört, Freistellungsaufträge, Fristen.
+"""Steuern (ohne Home Assistant): was aus den Verträgen in die Steuererklärung gehört, Fristen.
 
-Bewusst sachlich: Die Integration sagt, welche Beträge wo angegeben werden können und warum, und rechnet
-Freistellungsaufträge vor. Sie ersetzt keine Steuerberatung – Grenzfälle sind als „prüfen“ markiert.
-Stand der Werte: ``wissen.STEUER`` (2026).
+Bewusst sachlich: Die Integration sagt, welche Beträge wo angegeben werden können und warum. Sie ersetzt keine
+Steuerberatung – Grenzfälle sind als „prüfen“ markiert. Freistellungsaufträge und Kapitalerträge rechnet
+``freistellung.py`` (eigener Tab); hier steht davon eine Kurzfassung. Stand der Werte: ``wissen.STEUER`` (2026).
 """
 
 from __future__ import annotations
 
 import datetime
-import math
 from typing import Any
 
-from . import wissen
+from . import freistellung, wissen
 
 ANLAGE_SONSTIGE = ("Anlage Vorsorgeaufwand – weitere sonstige Vorsorgeaufwendungen (Haftpflicht-, Unfall-, "
                    "Risikolebens-, Berufsunfähigkeitsversicherungen)")
@@ -110,83 +109,19 @@ def _position(v: dict[str, Any], name: str, art: str, betrag: float | None, gesa
             "personen": v.get("personen") or []}
 
 
-# ---------------------------------------------------------------- Freistellungsaufträge
-
-def freistellung(vertraege: list[dict[str, Any]], eintraege: dict[str, Any], ertraege: dict[str, Any],
-                 veranlagung: str, heute: str) -> dict[str, Any]:
-    """Eingetragene Aufträge, Verbrauch je Bank, Vorschlag für die Verteilung des Sparer-Pauschbetrags."""
-    jahr = str(_jahr(heute))
-    grenze = wissen.STEUER["sparerpauschbetrag"]["zusammen" if veranlagung == "zusammen" else "einzeln"]
-    eingetragen = []
-    for schluessel, e in (eintraege or {}).items():
-        genutzt = ((ertraege or {}).get(jahr) or {}).get(schluessel)
-        eingetragen.append({"bank": e.get("bank") or schluessel, "schluessel": schluessel,
-                            "betrag": float(e.get("betrag") or 0), "seit": e.get("seit"),
-                            "fuer": e.get("fuer") or ("gemeinsam" if veranlagung == "zusammen" else "einzeln"),
-                            "genutzt": genutzt,
-                            "rest": round(float(e.get("betrag") or 0) - float(genutzt or 0), 2)
-                            if genutzt is not None else None})
-    summe = round(sum(e["betrag"] for e in eingetragen), 2)
-
-    # Erwartete Erträge je Bank aus Konten/Verträgen (Guthaben × Zins), sonst unbekannt
-    banken: dict[str, dict[str, Any]] = {}
-    for v in vertraege:
-        if v.get("art") != "sparen" or v.get("status") in ("beendet", "unbestaetigt") or \
-                v.get("hauptsparte") == "krypto":
-            continue
-        bank = v.get("bank") or v.get("versicherer") or "Unbekannt"
-        b = banken.setdefault(bank, {"bank": bank, "erwartet_eur": 0.0, "bekannt": True, "konten": []})
-        guthaben = (v.get("werte") or {}).get("guthaben") or v.get("guthaben")
-        zins = v.get("zins")
-        if zins is None and v.get("hauptsparte") == "bausparen":
-            zins = None
-        if guthaben is not None and zins is not None:
-            b["erwartet_eur"] += float(guthaben) * float(zins) / 100
-        elif (v.get("werte") or {}).get("guthabenzinsen") is not None:
-            b["erwartet_eur"] += float(v["werte"]["guthabenzinsen"])
-        else:
-            b["bekannt"] = False
-        b["konten"].append({"vertrag": v["id"], "name": v.get("name"), "guthaben": guthaben, "zins": zins})
-    plan = []
-    rest = grenze
-    for b in sorted(banken.values(), key=lambda b: -b["erwartet_eur"]):
-        if b["bekannt"]:
-            vorschlag = min(rest, max(0, math.ceil(b["erwartet_eur"] * 1.25 / 50) * 50))
-            grund = (f"erwartet etwa {b['erwartet_eur']:.2f} € Erträge im Jahr (Guthaben × Zins), mit Puffer"
-                     if b["erwartet_eur"] else "keine nennenswerten Erträge zu erwarten")
-        else:
-            vorschlag = None
-            grund = "Guthaben oder Zins unbekannt – bitte in der Karte eintragen"
-        if vorschlag:
-            rest -= vorschlag
-        plan.append({"bank": b["bank"], "erwartet_eur": round(b["erwartet_eur"], 2), "vorschlag_eur": vorschlag,
-                     "grund": grund, "konten": b["konten"]})
-    hinweise = [
-        f"Sparer-Pauschbetrag: {grenze:,.0f} €".replace(",", ".") + (" gemeinsam (Zusammenveranlagung) – ein "
-                                                                     "gemeinsamer Auftrag je Bank, beide unterschreiben."
-                                                                     if veranlagung == "zusammen" else "."),
-        "Aufträge lassen sich jederzeit ändern und auf beliebig viele Banken verteilen – die Summe darf den "
-        "Pauschbetrag nicht übersteigen.",
-        "Ohne Auftrag behält die Bank Abgeltungsteuer ein; das lässt sich über die Steuererklärung (Anlage KAP) "
-        "zurückholen.",
-    ]
-    if summe > grenze:
-        hinweise.insert(0, f"Achtung: Eingetragen sind {summe:.0f} € – mehr als die erlaubten {grenze} €.")
-    return {"grenze": grenze, "eingetragen": eingetragen, "summe": summe, "frei": round(grenze - summe, 2),
-            "plan": plan, "rest_ungeplant": rest, "hinweise": hinweise, "q": "fsa"}
-
-
 # ---------------------------------------------------------------- Aufgaben, Fristen
 
 def auswerten(vertraege: list[dict[str, Any]], krypto: dict[str, Any] | None, haushalt: dict[str, Any],
-              eintraege_fsa: dict[str, Any] | None, ertraege: dict[str, Any] | None, heute: str | None = None
-              ) -> dict[str, Any]:
+              eintraege_fsa: dict[str, Any] | None, ertraege: dict[str, Any] | None, heute: str | None = None,
+              fs: dict[str, Any] | None = None) -> dict[str, Any]:
     heute = heute or datetime.date.today().isoformat()
     jahr = _jahr(heute)
     veranlagung = haushalt.get("veranlagung") or "zusammen"
     beraten = bool(haushalt.get("steuerberater"))
     va = vorsorgeaufwand(vertraege)
-    fsa = freistellung(vertraege, eintraege_fsa or {}, ertraege or {}, veranlagung, heute)
+    if fs is None:  # ohne Buchungen und Personen (z. B. in Tests)
+        fs = freistellung.auswerten(vertraege, eintraege_fsa, ertraege, None, None, haushalt, {}, None, krypto, heute)
+    fsa = fs["zusammenfassung"]
     aufgaben: list[dict[str, Any]] = []
     fristen: list[dict[str, Any]] = []
 
@@ -210,13 +145,18 @@ def auswerten(vertraege: list[dict[str, Any]], krypto: dict[str, Any] | None, ha
             "betrag": va["summe_ja"], "positionen": [p["name"] for p in ja], "q": "vorsorge",
         })
     # Kapitalerträge
+    vorjahr = [(i["name"], i["brutto"].get(str(jahr - 1), 0.0), i["steuer"].get(str(jahr - 1), 0.0))
+               for i in fs.get("inhaber") or []]
+    laut_konto = "; ".join(f"{n}: {_eur(b)} Erträge" + (f", {_eur(st)} Steuer einbehalten" if st else "")
+                           for n, b, st in vorjahr if b or st)
     aufgaben.append({
-        "was": "Kapitalerträge (Zinsen, Bausparzinsen, Fonds außerhalb von Versicherungen)",
+        "was": "Kapitalerträge (Zinsen, Dividenden, Bausparzinsen, Fonds außerhalb von Versicherungen)",
         "wo": "Anlage KAP – nur nötig, wenn Abgeltungsteuer einbehalten wurde (dann Erstattung) oder Erträge ohne "
-              "Steuerabzug (z. B. ausländischer Broker)",
+              "Steuerabzug (z. B. ausländischer Broker); für Kinder mit einer eigenen Steuererklärung",
         "wann": "mit der Steuererklärung; Grundlage: Jahressteuerbescheinigung der Banken (kommt Jan.–März)",
         "warum": f"Bis {_eur(fsa['grenze'], 0)} Erträge sind steuerfrei (Sparer-Pauschbetrag). Mit passenden "
-                 "Freistellungsaufträgen bleibt nichts einbehalten.",
+                 "Freistellungsaufträgen bleibt nichts einbehalten – Details im Tab „Freistellungsaufträge“."
+                 + (f" Laut Konto {jahr - 1}: {laut_konto}." if laut_konto else ""),
         "betrag": None, "q": "sparerpb",
     })
     # Krypto
@@ -291,11 +231,11 @@ def auswerten(vertraege: list[dict[str, Any]], krypto: dict[str, Any] | None, ha
                      f"sozialversicherungsfrei bis {_eur(sv, 0)} (2026)" + ueber
                      + " Bei Entgeltumwandlung muss der Arbeitgeber 15 % zuschießen, soweit er Sozialabgaben spart.",
             "betrag": summe_bav, "vertraege": [v["id"] for v in bav], "q": "bav_zuschuss"})
-    fristen.append({"datum": f"{jahr + 1}-01-15", "titel": "Freistellungsaufträge prüfen",
-                    "text": "Vor den ersten Zinsgutschriften des neuen Jahres: Aufträge zur erwarteten Verteilung "
-                            "der Erträge passend machen.", "q": "fsa", "art": "steuer"})
+    for f in fs.get("fristen") or []:
+        fristen.append({**f, "q": "fsa", "art": f.get("art") or "steuer"})
     fristen.sort(key=lambda f: f["datum"])
     return {"jahr": jahr, "veranlagung": veranlagung, "vorsorgeaufwand": va, "freistellung": fsa,
+            "befunde": list(fs.get("befunde") or []),
             "aufgaben": aufgaben, "fristen": [f for f in fristen if f["datum"] >= heute or f.get("art") == "steuer"],
             "hinweis": "Sachliche Übersicht, keine Steuerberatung – im Zweifel Lohnsteuerhilfeverein oder "
                        "Steuerberater fragen."}

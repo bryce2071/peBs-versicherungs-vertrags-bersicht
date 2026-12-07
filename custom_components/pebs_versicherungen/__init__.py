@@ -39,6 +39,7 @@ from .const import (
     DIENST_KAUF,
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_PROBELAUF,
+    DIENST_ROLLE,
     DIENST_VERTRAG,
     DIENST_VERTRAG_ANLEGEN,
     DIENST_VERTRAG_LOESCHEN,
@@ -49,6 +50,7 @@ from .const import (
 )
 from .datei import DateiAnsicht
 from .koordinator import Uebersicht
+from .rueckfragen import THEMEN
 from .vertraege import EINGABE_FELDER
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.CALENDAR]
@@ -70,10 +72,15 @@ SCHEMA_FREISTELLUNG = vol.Schema({
     vol.Optional("betrag", default=0): vol.All(vol.Coerce(float), vol.Range(min=0, max=2000)),
     vol.Optional("seit"): cv.string, vol.Optional("fuer"): cv.string,
     vol.Optional("loeschen", default=False): cv.boolean,
+    vol.Optional("schluessel"): cv.string,  # vorhandener Eintrag (zum Ändern von Bank/Person bzw. Löschen)
 })
+SCHEMA_ROLLE = vol.Schema({vol.Required("person"): cv.entity_id,
+                           vol.Optional("rolle", default=""): vol.In(("paar", "eigen", "aus", ""))})
 SCHEMA_ERTRAG = vol.Schema({
     vol.Required("bank"): cv.string, vol.Required("jahr"): vol.All(vol.Coerce(int), vol.Range(min=2000, max=2100)),
     vol.Optional("betrag"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=-1_000_000, max=1_000_000))),
+    vol.Optional("steuer"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=-1_000_000, max=1_000_000))),
+    vol.Optional("fuer"): cv.string,
 })
 SCHEMA_KAUF = vol.Schema({
     vol.Optional("datum"): cv.string, vol.Optional("menge"): vol.All(vol.Coerce(float), vol.Range(min=0)),
@@ -88,6 +95,7 @@ SCHEMA_DATEN = vol.Schema({vol.Optional("teile"): vol.All(cv.ensure_list, [cv.st
 SCHEMA_AUFTRAG = vol.Schema({
     vol.Optional("aktion", default="neu"): vol.In(AUFTRAG_AKTIONEN),
     vol.Optional("befund_id"): cv.string, vol.Optional("vertrag_id"): cv.string, vol.Optional("text"): cv.string,
+    vol.Optional("thema"): vol.In(tuple(THEMEN)),
     vol.Optional("wann", default="sofort"): cv.string,
     vol.Optional("stunden"): vol.All(vol.Coerce(float), vol.Range(min=0, max=48)),
     vol.Optional("auftrag"): cv.string, vol.Optional("vorschlag"): vol.Coerce(int),
@@ -167,10 +175,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _freistellung(call: ServiceCall) -> ServiceResponse:
         d = call.data
         return await _uebersicht(hass).async_freistellung(d["bank"], d.get("betrag"), d.get("seit"), d.get("fuer"),
-                                                          bool(d.get("loeschen")))
+                                                          bool(d.get("loeschen")), d.get("schluessel"))
+
+    async def _rolle(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_freistellung_rolle(call.data["person"], call.data.get("rolle") or None)
 
     async def _ertrag(call: ServiceCall) -> ServiceResponse:
-        return await _uebersicht(hass).async_ertrag(call.data["bank"], call.data["jahr"], call.data.get("betrag"))
+        d = call.data
+        return await _uebersicht(hass).async_ertrag(d["bank"], d["jahr"], d.get("betrag"), d.get("steuer"),
+                                                    d.get("fuer") or None)
 
     async def _kauf(call: ServiceCall) -> ServiceResponse:
         d = dict(call.data)
@@ -209,6 +222,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_DOKUMENT, _dokument, SCHEMA_DOKUMENT, optional)
     anmelden(DIENST_ANTWORT, _antwort, SCHEMA_ANTWORT, optional)
     anmelden(DIENST_FREISTELLUNG, _freistellung, SCHEMA_FREISTELLUNG, optional)
+    anmelden(DIENST_ROLLE, _rolle, SCHEMA_ROLLE, optional)
     anmelden(DIENST_ERTRAG, _ertrag, SCHEMA_ERTRAG, optional)
     anmelden(DIENST_KAUF, _kauf, SCHEMA_KAUF, optional)
     anmelden(DIENST_PROBELAUF, _probelauf, SCHEMA_PROBE, SupportsResponse.ONLY)

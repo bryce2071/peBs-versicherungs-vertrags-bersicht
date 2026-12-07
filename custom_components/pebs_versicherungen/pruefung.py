@@ -489,28 +489,11 @@ def _steuer(steuern: dict[str, Any] | None, heute: str) -> list[dict]:
         return []
     aus = []
     leer: list[dict] = []
-    fsa = steuern.get("freistellung") or {}
-    if not fsa.get("eingetragen"):
-        aus.append(_befund(
-            "steuer_fsa", "fehlt", "mittel", "Freistellungsaufträge eintragen",
-            f"Es sind keine Freistellungsaufträge hinterlegt. Bis {fsa.get('grenze', 2000)} € Kapitalerträge im Jahr "
-            "sind steuerfrei – ohne Auftrag behält die Bank trotzdem Abgeltungsteuer ein (Rückholung nur über die "
-            "Steuererklärung).",
-            "In der Karte unter „Steuern“ die vorhandenen Aufträge je Bank eintragen; der Plan zeigt eine Verteilung.",
-            leer, quellen=_q("fsa", "sparerpb"), kategorie="vorsorge"))
-    elif fsa.get("summe", 0) > fsa.get("grenze", 2000):
-        aus.append(_befund("steuer_fsa", "zu_hoch", "hoch", "Freistellungsaufträge über dem Pauschbetrag",
-                           f"Eingetragen sind {_eur(fsa['summe'])}, erlaubt {_eur(fsa['grenze'])}.",
-                           "Aufträge reduzieren – sonst droht eine Korrektur durch das Finanzamt.", leer,
-                           quellen=_q("fsa"), kategorie="vorsorge"))
-    for e in fsa.get("eingetragen") or []:
-        if e.get("genutzt") is not None and e["betrag"] and e["genutzt"] >= 0.8 * e["betrag"]:
-            aus.append(_befund("steuer_fsa_voll", e["schluessel"], "mittel",
-                               f"Freistellungsauftrag {e['bank']} fast aufgebraucht",
-                               f"Genutzt {_eur(e['genutzt'])} von {_eur(e['betrag'])}.",
-                               "Wenn bei anderen Banken noch Spielraum ist: umverteilen.", leer, quellen=_q("fsa"),
-                               kategorie="vorsorge"))
+    # Freistellungsaufträge: Befunde kommen fertig aus freistellung.py (über steuern.auswerten)
+    aus += [dict(b) for b in steuern.get("befunde") or []]
     for f in steuern.get("fristen") or []:
+        if f.get("q") == "fsa":
+            continue  # Fristen zu Freistellungsaufträgen stehen schon in deren Befunden
         if f.get("art") == "steuer" and f["titel"].startswith("Steuererklärung") and heute <= f["datum"] and \
                 (datetime.date.fromisoformat(f["datum"]) - datetime.date.fromisoformat(heute)).days <= 60:
             aus.append(_befund("steuer_frist", f["datum"], "mittel", f["titel"] + f" bis {_datum(f['datum'])}",

@@ -2,16 +2,22 @@
 
 from conftest import HEUTE
 
-from custom_components.pebs_versicherungen import diagramme, steuern
+from custom_components.pebs_versicherungen import diagramme, freistellung, steuern
 
 
-def test_freistellung_plan_und_grenze():
+def test_freistellung_kurzfassung_und_grenze():
     vs = [{"id": "t", "art": "sparen", "status": "aktiv", "hauptsparte": "tagesgeld", "bank": "Testbank",
            "werte": {"guthaben": 20000}, "zins": 2.0, "name": "Tagesgeld"}]
-    f = steuern.freistellung(vs, {"testbank": {"bank": "Testbank", "betrag": 2500}}, {}, "zusammen", HEUTE)
-    assert f["grenze"] == 2000 and f["frei"] == -500.0
-    assert f["plan"][0]["vorschlag_eur"] == 500  # 400 € erwartet + Puffer, auf 50 € gerundet
-    assert "mehr als die erlaubten" in f["hinweise"][0]
+    eintraege = {"testbank": {"bank": "Testbank", "betrag": 2500}}
+    st = steuern.auswerten(vs, None, {"veranlagung": "zusammen"}, eintraege, {}, HEUTE)
+    f = st["freistellung"]
+    assert f["grenze"] == 2000 and f["summe"] == 2500 and f["frei"] == -500.0
+    assert "steuer_fsa:zu_hoch" in {b["id"] for b in st["befunde"]}
+    assert any(x["titel"] == "Freistellungsaufträge für 2027 prüfen" and x["q"] == "fsa" for x in st["fristen"])
+    t = freistellung.auswerten(vs, eintraege, {}, None, None, {"veranlagung": "zusammen"}, {}, None, None,
+                               HEUTE)["inhaber"][0]["banken"][0]
+    assert t["bedarf"] == 500  # 400 € erwartet laut Vertrag + Puffer, auf 50 € gerundet
+    assert t["vorschlag"] == 2000 and t["aktion"] == "senken auf 2.000 €"
 
 
 def test_vorsorgeaufwand():

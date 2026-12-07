@@ -1,6 +1,7 @@
 # Rückfragen an Claude – Ergänzung der geplanten Claude-Aufgabe
 
-Rückfragen aus „peBs Versicherungen & Verträge“ (zu einem Befund, einem Vertrag oder allgemein) beantwortet die
+Rückfragen aus „peBs Versicherungen & Verträge“ (zu einem Befund, einem Vertrag, zu den Freistellungsaufträgen oder
+allgemein) beantwortet die
 geplante Claude-Aufgabe des **peBs Assistenten** – dieselbe, die dort die Dokumente auswertet und dessen eigene
 Rückfragen beantwortet (Vorlage: `docs/auswertung-vorlage.md` im Repository peBs-Assistent). Eine eigene Aufgabe oder
 ein eigener Token ist nicht nötig:
@@ -35,20 +36,26 @@ anzahl_offen, auftraege_offen **und** versicherungen_offen 0 sind.
 
 ## Rückfragen zu Versicherungen & Verträgen (nur wenn versicherungen_offen größer als 0 ist)
 
-<Name> kann in „peBs Versicherungen & Verträge“ zu einem Befund der Prüfung, zu einem Vertrag oder allgemein eine Frage
-oder einen Auftrag an dich schreiben (z. B. „Werden beide Kfz-Verträge noch abgebucht?“, „Was steht in der Police zur
-Selbstbeteiligung?“). Fällige Rückfragen holen:
+<Name> kann in „peBs Versicherungen & Verträge“ zu einem Befund der Prüfung, zu einem Vertrag, zu den
+Freistellungsaufträgen oder allgemein eine Frage oder einen Auftrag an dich schreiben (z. B. „Werden beide
+Kfz-Verträge noch abgebucht?“, „Was steht in der Police zur Selbstbeteiligung?“, „Passt die Verteilung unserer
+Freistellungsaufträge?“). Fällige Rückfragen holen:
 
 `ha_call_service(domain="pebs_versicherungen", service="offene_auftraege", return_response=true, data={"max": 3})`
 
 Die Antwort enthält heute, anzahl_offen, haushalt (Personen, Verdiener, Veranlagung, Wohnfläche …), befunde (Kennung,
 Titel und Stand aller Befunde), hinweis und auftraege[] mit auftrag (Kennung v…), frage, erstellt, bezug (art: befund |
-vertrag | allgemein, titel), befund (id, titel, text, tipp, schwere, ersparnis, frist, quellen, antwort = die bisherige
+vertrag | thema | allgemein, titel), befund (id, titel, text, tipp, schwere, ersparnis, frist, quellen, antwort = die bisherige
 Antwort von <Name>), befunde_zum_vertrag, vertraege[] (die betroffenen Verträge mit id, name, versicherer, nummer,
 sparten_namen, status, beitrag, zahlweise, jahresbeitrag, beginn, ablauf, hauptfaelligkeit, naechste_faelligkeit,
 kuendigen_bis, teile, verlauf = Preisverlauf, aenderungen, abbuchungen laut Kontoauszug, dokumente[] mit schluessel,
 titel, datum, art, eigene_angaben), verwandte_vertraege, uebersicht (nur bei allgemein: alle Verträge kurz, offene
 Befunde, Dokumente ohne Vertrag, Summen) und frueher (frühere Fragen und Antworten zum selben Befund bzw. Vertrag).
+Bei bezug art **thema** (id „freistellung“) und bei Befunden zu Freistellungsaufträgen (Kennung beginnt mit `fsa_` oder
+`steuer_fsa`) kommen dazu: thema, befunde_zum_thema und **freistellung** – je Sparer-Pauschbetrag (inhaber: Ehepaar
+gemeinsam bzw. Kind/Person mit eigenem) grenze, summe_auftraege, ertraege und steuer_einbehalten je Jahr,
+erwartet_12_monate, erstattung und banken[] (bank, auftrag, ertraege, steuer, erwartet, vorschlag, status, konten),
+dazu pruefungen (status, titel, text, tipp), zukunft (künftige Auszahlungen mit Kapitalertrag) und quelle der Buchungen.
 
 Je Rückfrage:
 - Die Frage kommt von <Name>: Beantworte sie bzw. erledige den Auftrag – nur lesend und nur mit den oben erlaubten
@@ -63,6 +70,11 @@ Je Rückfrage:
 - **Allgemeines Wissen** (Richtwerte, Kündigungsregeln, Vergleiche der Stiftung Warentest, Verbraucherzentrale …)
   darfst du im Web nachschlagen – ohne persönliche Angaben in der Suche (keine Namen, Vertragsnummern, Kennzeichen,
   Adressen). Sachlich bleiben: keine Versicherungs-, Anlage- oder Steuerberatung, keine bestimmten Anbieter empfehlen.
+- **Freistellungsaufträge:** aus `freistellung` antworten (wo wurde Steuer einbehalten, passt die Verteilung, was ist
+  bis wann zu tun); Zinsen und Steuerbuchungen bei Bedarf mit `pebs_assistent.kontoauszug_suchen` (z. B.
+  „Kapitalertragsteuer“, „Zinsen“). Aktuelle Werte und Fristen (Sparer-Pauschbetrag, Basiszins, Abgabefristen) im Web
+  prüfen. Aufträge trägt <Name> selbst im Tab „Freistellungsaufträge“ ein – dafür gibt es keinen Vorschlag; Befunde
+  dazu lassen sich wie alle anderen beantworten. Keine Steuerberatung.
 - Höchstens etwa 10 Suchen je Rückfrage.
 
 Speichern:
