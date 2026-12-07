@@ -8,6 +8,7 @@ import datetime as dt
 import logging
 import re
 import uuid
+from collections import deque
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -84,6 +85,8 @@ class Uebersicht:
         self.ergebnis: dict[str, Any] = {}
         self.status: dict[str, Any] = {"zustand": "startet", "letzter_lauf": None, "letzter_abruf": None,
                                        "meldungen": [], "quellen": {}}
+        # Letzte Abrufe von Dateien aus Synology Drive (Zeit, Programm, Ergebnis – ohne Dateinamen), siehe datei.py
+        self.datei_abrufe: deque[dict[str, Any]] = deque(maxlen=20)
         self._sperre = asyncio.Lock()
         self._abmelden: list[Any] = []
         self._krypto_timer: Any = None

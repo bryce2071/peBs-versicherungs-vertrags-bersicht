@@ -18,6 +18,7 @@ import base64
 import datetime
 import hashlib
 import re
+import unicodedata
 from collections import Counter
 from typing import Any
 
@@ -72,6 +73,34 @@ def schluessel_aus_datei_id(dok_id: str) -> str | None:
         return base64.urlsafe_b64decode(dok_id + "=" * (-len(dok_id) % 4)).decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         return None
+
+
+_UMLAUTE = {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}
+
+
+def dateiname_ascii(name: str) -> str:
+    """Dateiname nur mit ASCII für „filename=“ im Content-Disposition (ältere Programme lesen „filename*“ nicht)."""
+    s = unicodedata.normalize("NFKD", "".join(_UMLAUTE.get(c, c) for c in name))
+    s = re.sub(r"[^A-Za-z0-9 ._()-]+", "_", s.encode("ascii", "ignore").decode("ascii")).strip(" ._")
+    return s or "datei"
+
+
+def programm(kennung: str) -> str:
+    """Grobe Art des Programms hinter einem Dateiabruf (aus dem User-Agent, ohne Versionen) – für die Diagnose."""
+    k = kennung or ""
+    system = next((n for m, n in (("Android", "Android"), ("iPhone", "iOS"), ("iPad", "iOS"), ("iOS", "iOS"),
+                                  ("Windows", "Windows"), ("Macintosh", "macOS"), ("Linux", "Linux")) if m in k), "")
+    if re.search(r"Home ?Assistant/", k):
+        art = "Home-Assistant-App"
+    elif "DownloadManager" in k or k.startswith("Dalvik"):
+        art = "Download-Manager"
+    elif "; wv)" in k:
+        art = "WebView"
+    elif k.startswith("Mozilla/"):
+        art = "Browser"
+    else:
+        return "anderes Programm"
+    return f"{art} ({system})" if system else art
 
 
 def _verwertbar(f: dict[str, Any]) -> bool:

@@ -17,6 +17,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "version": VERSION,
         "optionen": dict(entry.options or {}),
         "status": u.status,
+        "datei_abrufe": list(u.datei_abrufe),
         "belege": {"gesamt": len(belege), "relevant": sum(1 for b in belege.values() if b.get("relevant"))},
         "vertraege": [{"id": v["id"], "status": v.get("status"), "sparten": v.get("sparten"),
                        "dokumente": len(v.get("dokumente") or [])} for v in (u.ergebnis or {}).get("vertraege") or []],

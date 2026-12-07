@@ -37,6 +37,7 @@ from .const import (
     DOMAIN,
     KARTE_URL,
     STATIC_URL,
+    VERSION,
 )
 from .datei import DateiAnsicht
 from .koordinator import Uebersicht
@@ -115,7 +116,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _daten(call: ServiceCall) -> ServiceResponse:
         u = _uebersicht(hass)
-        return _auswahl({**u.ergebnis, "status": u.status}, call.data.get("teile"), call.data.get("felder"))
+        erg = {**u.ergebnis, "status": u.status, "version": VERSION, "datei_abrufe": list(u.datei_abrufe)}
+        return _auswahl(erg, call.data.get("teile"), call.data.get("felder"))
 
     async def _vertrag(call: ServiceCall) -> ServiceResponse:
         felder = {k: v for k, v in call.data.items() if k != "vertrag_id"}

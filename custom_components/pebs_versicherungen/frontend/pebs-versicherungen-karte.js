@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -41,6 +41,17 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // Kurzform eines Dokumentschlüssels für den Link (base64url, wie vertraege.datei_id)
 const b64url = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const LINK_GUELTIG_S = 6 * 3600; // signierte Links auf Dateien aus Synology Drive
+// Dateiname am Ende des Links (nur unbedenkliche Zeichen) – damit heißt ein Download wie die Datei; die Integration
+// liest nur die Kurzform davor
+const UMLAUTE = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" };
+const sicherName = (k) => (String(k).split("/").pop() || "").replace(/[äöüÄÖÜß]/g, (c) => UMLAUTE[c]).normalize("NFKD")
+  .replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "").slice(-120) || "datei";
+// Versionen „x.y.z“ vergleichen (> 0: a ist neuer als b)
+const versionVergleich = (a, b) => {
+  const x = String(a).split(".").map(Number); const y = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+};
 const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
 
 class PebsVersicherungenKarte extends HTMLElement {
@@ -123,7 +134,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const jetzt = Date.now();
     await Promise.all(schluessel.filter((k) => nur || !this._links[k] || jetzt - this._links[k].zeit > (LINK_GUELTIG_S - 900) * 1000).map(async (k) => {
       try {
-        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${b64url(k)}`, expires: LINK_GUELTIG_S });
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${b64url(k)}/${sicherName(k)}`, expires: LINK_GUELTIG_S });
         this._links[k] = { pfad: r.path, zeit: Date.now() };
       } catch (err) { /* ohne Link bleibt der Titel ohne Verknüpfung */ }
     }));
@@ -132,7 +143,61 @@ class PebsVersicherungenKarte extends HTMLElement {
   _dateiTitel(dk) {
     if (dk.url) return `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>`;
     const link = this._links[dk.schluessel];
-    return link ? `<a href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}">${esc(dk.titel)}</a>` : esc(dk.titel);
+    return link ? `<a href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}">${esc(dk.titel)}</a>` : esc(dk.titel);
+  }
+
+  // Ordner in Synology Drive – mit Link ebenfalls zum Öffnen der Datei
+  _dateiPfad(dk) {
+    const ordner = this._ordner(dk.schluessel);
+    if (!ordner) return "";
+    const inhalt = `<ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(ordner)}</span>`;
+    const link = this._links[dk.schluessel];
+    return link
+      ? `<a class="pfad" href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}" title="Datei öffnen">${inhalt}<ha-icon class="oeffnen" icon="mdi:open-in-new"></ha-icon></a>`
+      : `<div class="pfad">${inhalt}</div>`;
+  }
+
+  // Android-App von Home Assistant (WebView mit der Schnittstelle „externalApp“)
+  _androidApp() {
+    const ua = navigator.userAgent || "";
+    return !!window.externalApp || (/Android/i.test(ua) && /Home ?Assistant\//i.test(ua));
+  }
+
+  // Datei aus Synology Drive öffnen. Im Browser genügt der Link (neuer Tab). In der Android-App öffnet ein Link mit
+  // neuem Fenster je nach App-Version gar nichts – dort die Seite selbst auf die Datei leiten: Die App reicht die
+  // Adresse an den Browser weiter oder lädt die Datei herunter; Home Assistant bleibt offen.
+  async _dateiOeffnen(el, ev) {
+    const k = el.dataset.dok;
+    const app = this._androidApp();
+    let link = this._links[k];
+    const frisch = link && Date.now() - link.zeit < (LINK_GUELTIG_S - 600) * 1000;
+    if (frisch && !app) return; // normaler Link
+    ev?.preventDefault();
+    if (!frisch) {
+      await this._linksSignieren(k);
+      link = this._links[k];
+    }
+    if (!link) {
+      this._meldung("Die Datei lässt sich gerade nicht öffnen – bitte die Seite neu laden und noch einmal versuchen.");
+      return;
+    }
+    const url = new URL(link.pfad, window.location.href).href;
+    if (app) {
+      this._meldung(`„${el.dataset.titel || "Datei"}“ wird geöffnet – je nach Gerät im Browser oder als Download (Benachrichtigung).`);
+      window.location.assign(url);
+      return;
+    }
+    if (!window.open(url, "_blank")) window.location.assign(url);
+  }
+
+  // Nach einem Update läuft im Browser bzw. in der App die alte Karte weiter, bis die Seite neu geladen wird
+  _versionHinweis() {
+    const server = this._d?.version;
+    if (!server || server === VERSION) return "";
+    if (versionVergleich(server, VERSION) > 0) {
+      return `<div class="version-hinweis"><ha-icon icon="mdi:update"></ha-icon><span>Die Integration läuft schon mit Version ${esc(server)}, diese Ansicht ist noch Version ${VERSION}. Bitte einmal neu laden, damit beides zusammenpasst.</span><button class="knopf" data-aktion="neu-laden">Neu laden</button></div>`;
+    }
+    return `<div class="version-hinweis"><ha-icon icon="mdi:restart"></ha-icon><span>Diese Ansicht ist schon Version ${VERSION}, die Integration läuft noch mit ${esc(server)} – Home Assistant neu starten, damit das Update aktiv wird.</span></div>`;
   }
 
   async _dienst(service, daten, neuLaden = true) {
@@ -146,13 +211,23 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
   }
 
+  // Kurze Meldung oben in der Karte (bleibt 6 s, auch wenn die Karte zwischendurch neu gezeichnet wird)
   _meldung(text) {
+    this._meldungText = text;
+    this._meldungBis = Date.now() + 6000;
     const m = this.shadowRoot.querySelector(".meldung");
-    if (!m) return;
-    m.textContent = text;
-    m.hidden = false;
+    if (m) { m.textContent = text; m.hidden = false; }
     clearTimeout(this._mt);
-    this._mt = setTimeout(() => { m.hidden = true; }, 6000);
+    this._mt = setTimeout(() => {
+      this._meldungText = "";
+      const el = this.shadowRoot.querySelector(".meldung");
+      if (el) el.hidden = true;
+    }, 6000);
+  }
+
+  _meldungHtml() {
+    const aktiv = this._meldungText && Date.now() < (this._meldungBis || 0);
+    return `<div class="meldung" ${aktiv ? "" : "hidden"}>${aktiv ? esc(this._meldungText) : ""}</div>`;
   }
 
   // ------------------------------------------------------------------ Rahmen
@@ -180,7 +255,8 @@ class PebsVersicherungenKarte extends HTMLElement {
           </div>
         </div>
         <nav class="tabs">${tabs}</nav>
-        <div class="meldung" hidden></div>
+        ${this._versionHinweis()}
+        ${this._meldungHtml()}
         <div class="inhalt">${inhalt}</div>
         <div class="tooltip" hidden></div>
         <div class="fuss">Sachliche Übersicht mit Quellen – keine Versicherungs-, Anlage- oder Steuerberatung · v${VERSION}</div>
@@ -223,15 +299,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       return;
     }
     if (a === "drucken") return this._drucken();
-    if (a === "datei") {
-      const link = this._links[el.dataset.dok];
-      if (link && Date.now() - link.zeit < (LINK_GUELTIG_S - 600) * 1000) return undefined; // normaler Link
-      ev?.preventDefault();
-      await this._linksSignieren(el.dataset.dok);
-      const neu = this._links[el.dataset.dok];
-      if (neu && !window.open(neu.pfad, "_blank")) window.location.href = neu.pfad;
-      return undefined;
-    }
+    if (a === "datei") return this._dateiOeffnen(el, ev);
+    if (a === "neu-laden") { window.location.reload(); return undefined; }
     if (a === "aufklappen") {
       const id = el.dataset.id;
       if (this._offen.has(id)) this._offen.delete(id); else this._offen.add(id);
@@ -600,7 +669,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (v.kuenftig) punkte.push({ datum: v.kuenftig.datum, wert: v.kuenftig.jahresbeitrag, text: `${eur(v.kuenftig.jahresbeitrag)}/Jahr (angekündigt)` });
     const verlauf = punkte.length > 1 ? `<h4>Preisverlauf (Jahresbeitrag)</h4>${this._linien({ reihen: [{ name: v.name, farbe: this._katFarbe(v.kategorie), punkte }], hoehe: 180, einheit: " €", minY: 0 })}` : "";
     const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
-    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${this._dateiTitel(dk)} <small>${esc(dk.art || "")}</small>${this._ordner(dk.schluessel) ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(this._ordner(dk.schluessel))}</span></div>` : ""}</li>`).join("");
+    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${this._dateiTitel(dk)} <small>${esc(dk.art || "")}</small>${this._dateiPfad(dk)}</li>`).join("");
     const bef = befunde.map((b) => this._befund(b, true)).join("");
     return `<div class="v-detail">${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
@@ -856,7 +925,7 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   // ------------------------------------------------------------------ Tab: Dokumente
 
-  // Ordner einer Datei aus Synology Drive („drive:/Ordner/Datei.pdf“) – dort lässt sie sich nicht per Klick öffnen
+  // Ordner einer Datei aus Synology Drive („drive:/Ordner/Datei.pdf“)
   _ordner(schluessel) {
     const s = String(schluessel || "");
     if (!s.startsWith("drive:")) return "";
@@ -897,9 +966,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       // Eine Übersicht nennt viele Verträge – einem einzelnen zugeordnet, landeten alle darin; nur ignorieren
       const auswahl = dk.art === "uebersicht" ? vertraege.filter((v) => v.id === gewaehlt) : vertraege;
       const nurVerknuepft = dk.verknuepft && namen ? ` <span class="nur-verknuepft">(${dk.verknuepft === "titel" ? "über die Nummer im Namen, " : ""}keine Daten gelesen)</span>` : "";
-      const ordner = this._ordner(dk.schluessel);
       return `<div class="dok ${st.art}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${this._dateiTitel(dk)}</b>
-        ${ordner ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(ordner)}</span></div>` : ""}
+        ${this._dateiPfad(dk)}
         <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : ""}${dk.ignoriert ? " · ignoriert" : ""}</div>
         ${st.art === "offen" ? `<div class="dok-grund">${esc(st.grund)}</div>` : ""}</div>
         <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}" data-gespeichert="${esc(gewaehlt)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${auswahl.map((v) => option(v, gewaehlt)).join("")}</select><button class="knopf" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}" hidden>übernehmen</button></div></div>`;
@@ -932,7 +1000,10 @@ class PebsVersicherungenKarte extends HTMLElement {
     const d = this._d; if (!d) return;
     const zeilen = (d.vertraege || []).filter((v) => !["beendet"].includes(v.status)).map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.versicherer || "")}</td><td>${esc(v.nummer || "")}</td><td>${esc((v.personen_namen || []).join(", "))}</td><td>${esc(STATUS_TEXT[v.status] || v.status)}</td><td style="text-align:right">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? eur(v.jahresbeitrag) : "–"}</td><td>${v.kuendigen_bis ? datum(v.kuendigen_bis) : ""}</td></tr>`).join("");
     const w = window.open("", "_blank");
-    if (!w) return;
+    if (!w) {
+      this._meldung("Zum Drucken braucht es ein neues Fenster – das lässt diese Ansicht (z. B. die App) nicht zu. Bitte Home Assistant dafür im Browser öffnen.");
+      return;
+    }
     w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Versicherungen und Verträge</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}h1{font-size:18px}</style></head><body><h1>Versicherungen und Verträge – Stand ${datum(d.stand)}</h1><table><thead><tr><th>Vertrag</th><th>Versicherer</th><th>Nummer</th><th>Personen</th><th>Status</th><th>Beitrag/Jahr</th><th>kündigen bis</th></tr></thead><tbody>${zeilen}</tbody></table><p>Summe: ${eur(d.diagramme.summen.jahresbeitraege)} pro Jahr</p></body></html>`);
     w.document.close();
     w.focus();
@@ -1033,6 +1104,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       .dok-grund { color: #dc3c3d; font-size: 13px; font-weight: 500; margin-top: 2px; }
       .pfad { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; user-select: text; word-break: break-word; }
       .pfad ha-icon { --mdc-icon-size: 15px; flex: 0 0 15px; }
+      a.pfad { color: var(--akzent); cursor: pointer; text-decoration: none; width: fit-content; } a.pfad .oeffnen { --mdc-icon-size: 14px; flex: 0 0 14px; }
+      .version-hinweis { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, #f2a600 18%, transparent); border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 13px; }
+      .version-hinweis span { flex: 1 1 220px; }
       .dok-stand { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; margin: 4px 0 10px; }
       .dok-stand ha-icon { --mdc-icon-size: 26px; flex: 0 0 26px; }
       .dok-stand.offen { background: color-mix(in srgb, #dc3c3d 12%, transparent); } .dok-stand.offen ha-icon { color: #dc3c3d; }

@@ -239,3 +239,23 @@ def test_datei_id_hin_und_zurueck():
     assert vertraege.schluessel_aus_datei_id(vertraege.datei_id(k)) == k
     assert "/" not in vertraege.datei_id(k) and "=" not in vertraege.datei_id(k)
     assert not vertraege.schluessel_aus_datei_id("%%%")
+
+
+def test_dateiname_ascii():
+    assert vertraege.dateiname_ascii("Bestätigung Größe (2025).pdf") == "Bestaetigung Groesse (2025).pdf"
+    assert vertraege.dateiname_ascii('Brief "neu"\\Kopie.pdf') == "Brief _neu_Kopie.pdf"
+    assert vertraege.dateiname_ascii("Café Crème.pdf") == "Cafe Creme.pdf"
+    assert vertraege.dateiname_ascii("...") == "datei"
+
+
+def test_programm_aus_user_agent():
+    app = ("Mozilla/5.0 (Linux; Android 15; Testgeraet Build/AB1; wv) AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Version/4.0 Chrome/140.0 Mobile Safari/537.36 Home Assistant/2026.11.0-full (Android 15; Testgeraet)")
+    assert vertraege.programm(app) == "Home-Assistant-App (Android)"
+    assert vertraege.programm("AndroidDownloadManager/15 (Linux; U; Android 15; Testgeraet Build/AB1)") == \
+        "Download-Manager (Android)"
+    assert vertraege.programm("Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 Chrome/140.0 Mobile "
+                              "Safari/537.36") == "Browser (Android)"
+    assert vertraege.programm("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 "
+                              "Safari/537.36") == "Browser (Windows)"
+    assert vertraege.programm("") == "anderes Programm"
