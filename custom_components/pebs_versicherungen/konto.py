@@ -1,4 +1,4 @@
-"""Abbuchungen aus Kontoauszügen den Verträgen zuordnen (ohne Home Assistant).
+"""Abbuchungen aus Kontoauszügen und dem Finanzguru-Export den Verträgen zuordnen (ohne Home Assistant).
 
 Zugeordnet wird über die Vertragsnummer im Verwendungszweck. Bei doppelten Verträgen (gleiches Fahrzeug bzw. gleiche
 Haushalts-Sparte) zeigt das, ob der ältere noch abgebucht wird: Wurde er zu einem Termin, an dem er fällig gewesen
@@ -90,7 +90,12 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
         text = f"{ab.get('empfaenger') or ''} {ab.get('zweck') or ''}"
         treffer = [v for v in vertraege if any(m.search(text) for m in muster[v["id"]])]
         if len(treffer) == 1:
-            treffer[0].setdefault("abbuchungen", []).append({"datum": ab["datum"], "betrag": ab.get("betrag")})
+            liste = treffer[0].setdefault("abbuchungen", [])
+            # dieselbe Abbuchung aus PDF-Auszug und Finanzguru-Export nur einmal (Buchungstage können abweichen)
+            if any(a.get("betrag") == ab.get("betrag") and abs((_tag(a["datum"]) - _tag(ab["datum"])).days) <= 4
+                   for a in liste):
+                continue
+            liste.append({"datum": ab["datum"], "betrag": ab.get("betrag")})
             zugeordnet += 1
     for v in vertraege:
         if v.get("abbuchungen"):

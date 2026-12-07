@@ -75,6 +75,43 @@ def kaufmail_lesen(betreff: str, text: str, datum: str | None = None) -> dict[st
 VERGLEICH_GEBUEHR = 0.006
 
 
+def sparplan_aus_zahlungen(zahlungen: list[dict[str, Any]], heute: str) -> dict[str, Any] | None:
+    """Sparplan aus dem Konto erkennen: mindestens drei Käufe gleicher Höhe im Monatsabstand, der letzte vor
+    höchstens 45 Tagen."""
+    kaeufe = sorted((z for z in zahlungen or [] if z.get("art") == "kauf" and z.get("betrag_eur")),
+                    key=lambda z: z["datum"])
+    if len(kaeufe) < 3:
+        return None
+    letzter = kaeufe[-1]
+    gleich = [z for z in kaeufe if z["betrag_eur"] == letzter["betrag_eur"]]
+    if len(gleich) < 3 or (datetime.date.fromisoformat(heute) - datetime.date.fromisoformat(letzter["datum"])).days > 45:
+        return None
+    abstaende = [(datetime.date.fromisoformat(b["datum"]) - datetime.date.fromisoformat(a["datum"])).days
+                 for a, b in zip(gleich[-4:], gleich[-3:], strict=False)]
+    if not all(25 <= t <= 36 for t in abstaende):
+        return None
+    return {"betrag_eur": letzter["betrag_eur"], "rhythmus": "monatlich", "quelle": "konto",
+            "anbieter": letzter.get("anbieter")}
+
+
+def ohne_bestaetigung(kaeufe: list[dict[str, Any]], zahlungen: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Käufe laut Konto, zu denen es keine Kaufbestätigung (Mail oder eigener Eintrag) gibt – ±3 Tage, gleicher
+    Betrag. Bei mehreren Käufen am selben Tag zählt jeder einzeln."""
+    offen = [k for k in kaeufe or [] if k.get("art", "kauf") == "kauf" and k.get("gesamt_eur")]
+    aus = []
+    for z in zahlungen or []:
+        if z.get("art") != "kauf":
+            continue
+        tag = datetime.date.fromisoformat(z["datum"])
+        passend = next((k for k in offen if abs(float(k["gesamt_eur"]) - z["betrag_eur"]) < 0.02 and abs(
+            (datetime.date.fromisoformat(str(k.get("zeit") or k.get("datum"))[:10]) - tag).days) <= 3), None)
+        if passend:
+            offen.remove(passend)
+        else:
+            aus.append(z)
+    return aus
+
+
 def _eur(x: float) -> str:
     return f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 

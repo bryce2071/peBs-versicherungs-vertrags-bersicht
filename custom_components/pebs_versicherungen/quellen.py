@@ -23,6 +23,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import finanzguru
 from .const import (
     DRIVE_ENDUNGEN,
     DRIVE_MAX_DATEIEN,
@@ -182,7 +183,7 @@ def _propfind_lesen(xml_text: str) -> list[dict[str, Any]]:
 
 
 async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str]) -> list[dict[str, Any]]:
-    """PDF-/Textdateien unter den Ordnern (bis DRIVE_TIEFE Ebenen)."""
+    """PDF-/Textdateien und Finanzguru-Exporte unter den Ordnern (bis DRIVE_TIEFE Ebenen)."""
     import aiohttp  # noqa: PLC0415
 
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
@@ -219,6 +220,8 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
                     offen.append((e["pfad"].rstrip("/"), tiefe + 1))
             elif e["pfad"].lower().endswith(DRIVE_ENDUNGEN) and 0 < e["groesse"] <= 15 * 1024 * 1024:
                 dateien.append(e)
+            elif finanzguru.ist_export(e["pfad"]) and 0 < e["groesse"] <= finanzguru.MAX_GROESSE:
+                dateien.append(e)  # Finanzguru-Export (Excel) – wird gesondert gelesen
     return dateien
 
 

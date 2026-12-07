@@ -408,6 +408,12 @@ _BUCHUNG_ENDE = re.compile(r"^(?:[üu]bertrag (?:auf|von) blatt|erstellt am|neue
 _ZU_VERTRAG = re.compile(r"versicher|vers\.|bauspar|pensionskasse|sterbekasse|police", re.IGNORECASE)
 
 
+def ist_vertragszahlung(empfaenger: str | None, zweck: str | None) -> bool:
+    """Gehört eine Abbuchung zu Versicherungen, Vorsorge oder Sparen? (wie beim PDF-Kontoauszug)"""
+    e = str(empfaenger or "")
+    return bool(_ZU_VERTRAG.search(f"{e} {zweck or ''}") or versicherer(e))
+
+
 def kontoauszug_lesen(text: str, titel: str = "") -> dict[str, Any]:
     """Zeitraum und Abbuchungen zu Verträgen aus einem Girokonto-Auszug.
 

@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -585,7 +585,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${werteZeilen}
       ${zeile("Stand der Werte", werte.stand ? datum(werte.stand) : "")}
       ${zeile("Status", v.hinweis_status ? esc(v.hinweis_status) : "")}
-      ${zeile("Abbuchungen", (v.abbuchungen || []).length ? `${v.abbuchungen.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}`).join("<br>")}<br><small>laut Kontoauszug${v.abbuchungen.length > 6 ? `, ${v.abbuchungen.length} insgesamt` : ""}</small>` : "")}
+      ${zeile("Abbuchungen", (v.abbuchungen || []).length ? `${v.abbuchungen.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}`).join("<br>")}<br><small>laut Konto${v.abbuchungen.length > 6 ? `, ${v.abbuchungen.length} insgesamt` : ""}</small>` : "")}
       ${zeile("Kontoauszug", v.abbuchung_hinweis ? esc(v.abbuchung_hinweis) : "")}
       ${zeile("Vermutlich", v.vermutlich_zu ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vermutlich_zu)}">${esc(this._vertragName(v.vermutlich_zu))}</a> <button class="knopf flach" data-aktion="antrag-zuordnen" data-id="${esc(v.id)}" data-ziel="${esc(v.vermutlich_zu)}">Dokumente dort zuordnen</button>` : "")}
       ${zeile("Notiz", esc(v.notiz || ""))}
@@ -844,6 +844,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       s += `<h4>Kaufposten: bezahlt und heutiger Wert</h4>${svg}${this._legende([["bezahlt", this._farben[0]], ["Wert, noch in der Haltefrist", this._farben[1]], ["Wert, steuerfrei", this._farben[5]]])}
         ${this._tabelle(["Kauf", "Menge", "bezahlt", "Gebühr", "heute", "steuerfrei ab", "Quelle", ""], posten.map((p) => [datum(p.datum), fmtZahl(p.menge, 8), eur(p.kosten_rest_eur), eur(p.gebuehr_eur), eur(p.wert_eur), p.steuerfrei ? "jetzt" : datum(p.steuerfrei_ab), esc(p.quelle || ""), p.quelle === "hand" ? `<button class="knopf flach" data-aktion="kauf-loeschen" data-ref="${esc(p.referenz)}">löschen</button>` : ""]))}`;
     }
+    const ob = kr.ohne_bestaetigung || [];
+    if (ob.length) s += `<div class="hinweis">Laut Konto ${ob.length === 1 ? "gibt es einen Kauf" : `gibt es ${ob.length} Käufe`} ohne Kaufbestätigung: ${ob.slice(-6).map((z) => `${datum(z.datum)} ${eur(z.betrag_eur)}${z.anbieter ? ` (${esc(z.anbieter)})` : ""}`).join(", ")}. Menge und Gebühr unten von Hand eintragen, damit Haltefrist und Steuer stimmen.</div>`;
+    if (kr.sparplan?.quelle === "konto") s += `<div class="klein">Sparplan laut Konto: ${eur(kr.sparplan.betrag_eur)} monatlich${kr.sparplan.anbieter ? ` bei ${esc(kr.sparplan.anbieter)}` : ""}.</div>`;
     const gv = kr.gebuehren_vergleich;
     if (gv) s += `<h4>Gebühren im Vergleich (pro Jahr bei ${eur0(gv.jahresbetrag_eur)})</h4>${this._balkenH([{ name: `bisher (${fmtZahl(gv.satz_aktuell, 2)} %)`, wert: gv.kosten_aktuell_eur, farbe: this._farben[1] }, { name: `Orderbuch (${fmtZahl(gv.satz_vergleich, 2)} %)`, wert: gv.kosten_vergleich_eur, farbe: this._farben[0] }], { kurz: (v) => eur(v), breiteName: 170 })}<div class="klein">Unterschied: etwa ${eur(gv.ersparnis_eur)} im Jahr.</div>${this._quellen([this._d.quellen?.coinbase_adv, this._d.quellen?.krypto_kosten].filter(Boolean))}`;
     s += `<h4>Tipps: günstig und sicher kaufen, steuerlich richtig</h4><ul class="tipps">${(this._d.krypto_tipps || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${this._quellen([this._d.quellen?.krypto_steuer, this._d.quellen?.krypto_verlust].filter(Boolean))}`;
@@ -907,9 +910,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       ? `<div class="dok-stand offen"><ha-icon icon="mdi:alert-circle"></ha-icon><div><b>${anzahl.offen} ${anzahl.offen === 1 ? "Dokument braucht" : "Dokumente brauchen"} eine Entscheidung</b> – sie stehen oben. Vertrag wählen oder „ignorieren“, dann „übernehmen“.<div class="klein">${anzahl.ok} zugeordnet · ${anzahl.ignoriert} ignoriert</div></div></div>`
       : `<div class="dok-stand ok"><ha-icon icon="mdi:check-circle"></ha-icon><div><b>Alle Dokumente zugeordnet</b> – nichts zu tun.<div class="klein">${anzahl.ok} zugeordnet · ${anzahl.ignoriert} ignoriert</div></div></div>`;
     const q = d.status?.quellen || {};
-    const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
+    const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails", finanzguru: "Finanzguru-Export" }[k] || k)}</b>: ${esc(v.zustand)}${v.datei ? ` (${esc(v.datei)})` : ""}${v.buchungen !== undefined ? ` · ${v.buchungen} Buchungen aus ${v.konten} Konten, Stand ${datum(v.stand)}` : ""}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
     const ko = d.konto || {};
-    const konto = ko.auszuege ? `<li><b>Kontoauszüge</b>: ${ko.auszuege} (${datum(ko.von)} bis ${datum(ko.bis)}) · ${ko.zugeordnet || 0} von ${ko.abbuchungen || 0} Abbuchungen zu Versicherungen einem Vertrag zugeordnet${(ko.zeitraeume || []).length > 1 ? ` · Lücken zwischen ${ko.zeitraeume.length} Zeiträumen` : ""}</li>` : "";
+    const konto = ko.auszuege ? `<li><b>${ko.finanzguru ? "Kontoauszüge und Finanzguru-Export" : "Kontoauszüge"}</b>: ${ko.auszuege} (${datum(ko.von)} bis ${datum(ko.bis)}) · ${ko.zugeordnet || 0} von ${ko.abbuchungen || 0} Abbuchungen zu Versicherungen einem Vertrag zugeordnet${(ko.zeitraeume || []).length > 1 ? ` · Lücken zwischen ${ko.zeitraeume.length} Zeiträumen` : ""}</li>` : "";
     return `${zusammenfassung}<div class="dokumente">${zeilen}</div><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.</div><ul class="klein">${quellen}${konto}</ul>`;
   }
 

@@ -40,6 +40,11 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Verträgen (gleiches Fahrzeug, gleiche Haushalts-Sparte) zeigt das, ob der ältere noch abgebucht wird: Wurde er zu
   einem Fälligkeitstermin, den die Auszüge abdecken, nicht mehr abgebucht, der neuere aber schon, gilt er als beendet
   und der Befund „doppelt“ als erledigt. Reichen die Auszüge dafür nicht, steht das im Befund. Eigene Angaben gehen vor.
+- **Finanzguru-Export:** Liegt in einem der Drive-Ordner ein Export von Finanzguru PLUS („Buchungen exportieren“,
+  Datei `JJJJMMTT-Export-Alle_Buchungen.xlsx`), liest die Integration den neuesten davon wie einen Kontoauszug aller
+  verbundenen Konten: Abbuchungen zu Versicherungen und Sparen werden über die Vertragsnummer den Verträgen
+  zugeordnet, dieselbe Abbuchung aus PDF-Auszug und Export zählt nur einmal. Zahlungen an Krypto-Börsen zeigen den
+  Sparplan-Betrag und Käufe, zu denen eine Kaufbestätigung fehlt. Ein neuer Export wird beim nächsten Abruf gelesen.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
@@ -104,7 +109,9 @@ vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern un
 
 Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
 die Dokumenttexte – von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
-Verwendungszweck ohne Referenzen). Das Repository enthält nur erfundene Beispieldaten.
+Verwendungszweck ohne Referenzen). Der Finanzguru-Export wird nur im Arbeitsspeicher ausgewertet und nicht
+gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen. Das Repository enthält nur erfundene
+Beispieldaten.
 
 ## Lizenz
 

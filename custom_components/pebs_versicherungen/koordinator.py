@@ -19,7 +19,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import auslesen, diagramme, konto, krypto, pruefung, quellen, steuern, vertraege, wissen
+from . import auslesen, diagramme, finanzguru, konto, krypto, pruefung, quellen, steuern, vertraege, wissen
 from .const import (
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
@@ -87,6 +87,8 @@ class Uebersicht:
         self._sperre = asyncio.Lock()
         self._abmelden: list[Any] = []
         self._krypto_timer: Any = None
+        # Finanzguru-Export: nur im Speicher (Buchungen landen nicht im .storage), nach einem Neustart neu gelesen
+        self.finanzguru: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ Grundlagen
 
@@ -214,6 +216,7 @@ class Uebersicht:
         if kurs:
             kurs_eur = kurs / waehrung if waehrung else kurs
         return {"heute": self._heute(), "personen": anzeige, "krypto_bestand": bestand, "krypto_kurs_eur": kurs_eur,
+                "finanzguru": self.finanzguru,
                 "haushalt": {"veranlagung": self.opt.get(CONF_VERANLAGUNG) or "zusammen",
                              "steuerberater": bool(self.opt.get(CONF_STEUERBERATER)),
                              "wohnflaeche": float(self.opt.get(CONF_WOHNFLAECHE) or 0) or None,
@@ -305,6 +308,9 @@ class Uebersicht:
             meldungen.append(f"Synology Drive: {err}")
             self.status["quellen"]["drive"] = {"zustand": "fehler", "text": str(err)}
             return
+        exporte = [d for d in dateien if finanzguru.ist_export(d["pfad"])]
+        dateien = [d for d in dateien if not finanzguru.ist_export(d["pfad"])]
+        await self._finanzguru(zugang, exporte, meldungen)
         belege = self.daten["belege"]
         neu = 0
         gesehen = set()
@@ -336,6 +342,30 @@ class Uebersicht:
                                            "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch,
                                            "relevant": sum(1 for k, b in belege.items()
                                                            if k.startswith("drive:") and b.get("relevant"))}
+
+    async def _finanzguru(self, zugang: dict[str, Any], exporte: list[dict[str, Any]], meldungen: list[str]) -> None:
+        """Neuesten Finanzguru-Export lesen (nur wenn er sich geändert hat)."""
+        datei = finanzguru.neuester(exporte)
+        if not datei:
+            self.finanzguru = None
+            self.status["quellen"]["finanzguru"] = {"zustand": "kein Export gefunden"}
+            return
+        stand = datei.get("etag") or datei.get("geaendert")
+        fg = self.finanzguru
+        if fg and fg.get("pfad") == datei["pfad"] and fg.get("geaendert") == stand:
+            return
+        try:
+            inhalt = await quellen.webdav_datei(self.hass, zugang, datei["pfad"])
+            erg = await self.hass.async_add_executor_job(_finanzguru_lesen, inhalt, datei["pfad"])
+        except (quellen.QuellenFehler, finanzguru.ExportFehler, TimeoutError, OSError) as err:
+            meldungen.append(f"Finanzguru-Export: {err}")
+            self.status["quellen"]["finanzguru"] = {"zustand": "fehler", "text": str(err),
+                                                    "datei": datei["pfad"].rsplit("/", 1)[-1]}
+            return
+        self.finanzguru = {"pfad": datei["pfad"], "geaendert": stand, **erg}
+        self.status["quellen"]["finanzguru"] = {"zustand": "ok", "datei": datei["pfad"].rsplit("/", 1)[-1],
+                                                "stand": erg["stand"], "buchungen": erg["anzahl"],
+                                                "konten": erg["konten"]}
 
     async def _mails(self, meldungen: list[str]) -> None:
         zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))
@@ -380,8 +410,17 @@ class Uebersicht:
                       "titel": meta.get("titel"), "url": meta.get("url"),
                       "datum": b.get("datum") or meta.get("datum")})
             belege.append(b)
+        fg = k.get("finanzguru") or {}
+        for a in fg.get("auszuege") or []:
+            # nur Abbuchungen zu Versicherungen, Vorsorge und Sparen – wie beim PDF-Kontoauszug
+            relevant = [ab for ab in a["abbuchungen"] if ab.get("kategorie") in ("Versicherungen", "Sparen")
+                        or auslesen.ist_vertragszahlung(ab.get("empfaenger"), ab.get("zweck"))]
+            auszuege.append({**a, "abbuchungen": relevant, "dokument": "finanzguru"})
         eingaben = daten["eingaben"]
         erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege)
+        if fg and erg.get("konto") is not None:
+            erg["konto"]["finanzguru"] = {"stand": fg.get("stand"), "buchungen": fg.get("anzahl"),
+                                          "konten": fg.get("konten"), "datei": str(fg.get("pfad") or "").rsplit("/", 1)[-1]}
         vs = erg["vertraege"]
         for v in vs:
             v["personen_namen"] = [k["personen"].get(p, p.split(".")[-1]) for p in v.get("personen") or []]
@@ -391,6 +430,7 @@ class Uebersicht:
         kr = None
         if kaeufe or k["krypto_bestand"]:
             sparplan = None
+            zahlungen = fg.get("krypto") or []
             if k["sparplan"]:
                 sparplan = {"betrag_eur": k["sparplan"], "rhythmus": "monatlich"}
             else:
@@ -398,8 +438,12 @@ class Uebersicht:
                 if raten:
                     sparplan = {"betrag_eur": sorted(raten, key=lambda p: str(p.get("zeit")))[-1]["gesamt_eur"],
                                 "rhythmus": "monatlich"}
+                else:
+                    sparplan = krypto.sparplan_aus_zahlungen(zahlungen, heute)
             kr = krypto.auswerten(kaeufe, k["krypto_bestand"], k["krypto_kurs_eur"], heute, sparplan)
             kr["sparplan"] = sparplan
+            kr["zahlungen"] = zahlungen[-60:]
+            kr["ohne_bestaetigung"] = krypto.ohne_bestaetigung(kaeufe, zahlungen)
             vs.append(_krypto_vertrag(kr, sparplan, eingaben.get("vertraege", {}).get("krypto") or {}))
 
         st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute)
@@ -605,6 +649,15 @@ def _datum_aus_http(wert: str | None) -> str | None:
         return parsedate_to_datetime(wert).date().isoformat()
     except (TypeError, ValueError):
         return None
+
+
+def _finanzguru_lesen(inhalt: bytes, pfad: str) -> dict[str, Any]:
+    """Export lesen und nur das behalten, was die Berechnung braucht (im Executor)."""
+    roh = finanzguru.lesen(inhalt)
+    buchungen = roh["buchungen"]
+    stand = finanzguru.stand(buchungen, pfad)
+    return {"stand": stand, "anzahl": len(buchungen), "konten": len(finanzguru.konten(buchungen, stand)),
+            "auszuege": finanzguru.auszuege(buchungen, stand), "krypto": finanzguru.krypto_zahlungen(buchungen)}
 
 
 def _krypto_vertrag(kr: dict[str, Any], sparplan: dict[str, Any] | None, eingabe: dict[str, Any]) -> dict[str, Any]:
