@@ -5,7 +5,7 @@
  * Rückfragen an Claude (je Befund, je Vertrag, allgemein) über den Dienst auftrag; beantwortet werden sie von der
  * geplanten Claude-Aufgabe des peBs Assistenten.
  */
-const VERSION = "1.6.0";
+const VERSION = "1.6.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 

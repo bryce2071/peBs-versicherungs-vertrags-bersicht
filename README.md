@@ -60,8 +60,9 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 - **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“) und allgemein (oben in
   der Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
   morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
-  [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; der
-  Sofort-Start läuft über dessen API-Token). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
+  [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; den
+  Sofort-Start übernimmt der Assistent ab 1.4.0 mit `pebs_assistent.claude_starten` – mit Sammelpause und erst nach
+  einem gerade laufenden Lauf). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
   Bedarf die Vertragsdokumente, sucht in peBs Kontoauszüge und Paperless und schlägt allgemeines Wissen nach – nur
   lesend. Die Antwort steht beim Befund bzw. Vertrag, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab

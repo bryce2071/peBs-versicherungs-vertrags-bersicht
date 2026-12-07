@@ -5,10 +5,12 @@ Ablauf
    Stunden, heute Mittag/Abend, morgen früh oder mit dem nächsten geplanten Lauf.
 2. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten (dieselbe, die dort die Dokumente
    auswertet): ``offene_auftraege`` → bei Bedarf ``dokument_lesen`` → ``auftrag_speichern``.
-3. Sofort: Nach einer kurzen Sammelpause startet Home Assistant diese Aufgabe über ``pebs_assistent.sofort_test`` –
-   nur wenn dort ein API-Token hinterlegt ist, nicht während ein von hier gestarteter Lauf noch unterwegs ist und
-   nicht, solange der Assistent für neue Dokumente ohnehin selbst einen Lauf startet. Sonst kommt die Rückfrage beim
-   nächsten geplanten Lauf dran.
+3. Sofort: Nach einer kurzen Sammelpause bittet Home Assistant den Assistenten, die Aufgabe zu starten
+   (``pebs_assistent.claude_starten`` – dort Token, Sammelpause, Stundengrenze und Start nach einem laufenden Lauf;
+   vor dem Start fragt er mit ``offene_auftraege``/``nur_anzahl`` nach, ob noch etwas offen ist). Ältere Fassungen
+   des Assistenten: Start über ``pebs_assistent.sofort_test``, nicht während ein von hier gestarteter Lauf noch
+   unterwegs ist und nicht, solange der Assistent für neue Dokumente ohnehin selbst startet. Ohne Token kommt die
+   Rückfrage beim nächsten geplanten Lauf dran.
 4. Die Antwort steht in der Karte beim Befund bzw. Vertrag; Vorschläge (Befund beantworten, Vertragsangaben ändern,
    Dokument zuordnen) übernimmt man mit einem Tipp – Claude selbst ändert nichts.
 """
@@ -36,12 +38,15 @@ from .const import (
     ASSISTENT_DOMAIN,
     ASSISTENT_SENSOR,
     ASSISTENT_START,
+    ASSISTENT_STARTEN,
+    ASSISTENT_STATUS,
     AUFTRAEGE_AUFHEBEN_TAGE,
     AUFTRAG_LAEUFT_S,
     AUFTRAG_STUNDEN,
     AUFTRAG_UHRZEITEN,
     DOKUMENT_TEXT_ENDE,
     DOKUMENT_TEXT_KOPF,
+    DOMAIN,
     MAX_AUFTRAEGE,
     MAX_AUFTRAEGE_JE_ABRUF,
     MAX_AUFTRAEGE_JE_BEZUG,
@@ -200,7 +205,8 @@ class Rueckfragen:
     def assistent(self) -> dict[str, Any]:
         """Stand des peBs Assistenten: da, Sofort-Start möglich, nächster geplanter Lauf, letzte Meldung."""
         jetzt = dt_util.now()
-        da = self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_START)
+        da = self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_STARTEN) or \
+            self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_START)
         zustand = self.hass.states.get(ASSISTENT_SENSOR)
         attr = dict(zustand.attributes) if zustand is not None else {}
         plan = self._plan()
@@ -236,10 +242,25 @@ class Rueckfragen:
             return
         st = self.assistent()
         tz = jetzt.tzinfo
+        gefeuert = zeit(self.sofort.get("gefeuert"), tz)
+        gemeldet = zeit(st["letzte_auswertung"], tz)
+        wartet = st["wartet"]
+        if self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_STARTEN) and \
+                self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_STATUS):
+            stand = await self._assistent_status()
+            if stand.get("ok"):
+                if DOMAIN in (stand.get("wartet") or {}):
+                    return  # die Bitte wartet schon beim Assistenten (Sammelpause oder bis der laufende Lauf fertig ist)
+                letzter = zeit(stand.get("letzter_start"), tz)
+                if stand.get("laeuft") and gefeuert is not None and letzter is not None and letzter >= gefeuert:
+                    return  # der Lauf für diese Rückfragen ist unterwegs – nach seiner Meldung wird neu geprüft
+                # Sammelpause, Start nach einem laufenden Lauf und Vorrang neuer Dokumente regelt der Assistent selbst
+                st["aktiv"] = bool(stand.get("aktiv"))
+                gefeuert = gemeldet = None
+                wartet = 0
         feuern, grund = rueckfragen.sofort_entscheiden(
             jetzt=jetzt, faellig_seit=[rueckfragen.faellig_seit(a, jetzt) for a in kandidaten], aktiv=st["aktiv"],
-            gefeuert=zeit(self.sofort.get("gefeuert"), tz), gemeldet=zeit(st["letzte_auswertung"], tz),
-            wartet=st["wartet"], fehler_stand=zeit(self.sofort.get("fehler_stand"), tz),
+            gefeuert=gefeuert, gemeldet=gemeldet, wartet=wartet, fehler_stand=zeit(self.sofort.get("fehler_stand"), tz),
             starts=self.sofort.get("starts") or [], laeuft_s=SOFORT_LAEUFT_S, max_stunde=SOFORT_MAX_STUNDE,
             fehler_pause_s=SOFORT_FEHLER_PAUSE_S, vorrang_s=SOFORT_VORRANG_S)
         if not feuern:
@@ -248,8 +269,10 @@ class Rueckfragen:
                                           "Rückfragen kommen beim nächsten Lauf dran.", fehler_stand=iso(jetzt))
                 self._geaendert()
             return
-        antwort = await self._starten()
+        antwort = await self._starten([a["id"] for a in kandidaten])
         starts = rueckfragen.starts_stunde(self.sofort.get("starts"), jetzt)
+        if antwort.get("ok") and antwort.get("start") == "aus":
+            return  # kein Token im Assistenten – die Rückfragen kommen beim nächsten geplanten Lauf dran
         if antwort.get("ok"):
             starts.append(iso(jetzt))
             self.sofort.update(gefeuert=iso(jetzt), starts=starts, fehler="", fehler_stand="",
@@ -263,14 +286,28 @@ class Rueckfragen:
             _LOGGER.warning("Sofort-Start der Claude-Aufgabe fehlgeschlagen: %s", self.sofort["fehler"])
         self._geaendert()
 
-    async def _starten(self) -> dict[str, Any]:
-        """Claude-Aufgabe des peBs Assistenten jetzt starten (dessen Dienst sofort_test; der Token bleibt dort)."""
+    async def _starten(self, ids: list[str]) -> dict[str, Any]:
+        """Den peBs Assistenten bitten, die Claude-Aufgabe zu starten (claude_starten; ältere Fassungen: sofort_test).
+        Der Token bleibt dort."""
+        if self.hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_STARTEN):
+            dienst, daten = ASSISTENT_STARTEN, {"quelle": DOMAIN, "ids": ids[:12]}
+        else:
+            dienst, daten = ASSISTENT_START, {}
         try:
-            erg = await self.hass.services.async_call(ASSISTENT_DOMAIN, ASSISTENT_START, {}, blocking=True,
+            erg = await self.hass.services.async_call(ASSISTENT_DOMAIN, dienst, daten, blocking=True,
                                                       return_response=True)
         except Exception as err:  # noqa: BLE001 – Fehler des Assistenten nur weitergeben
             return {"ok": False, "fehler": f"peBs Assistent: {err}"}
         return erg if isinstance(erg, dict) else {"ok": False, "fehler": "peBs Assistent: keine Antwort."}
+
+    async def _assistent_status(self) -> dict[str, Any]:
+        """Stand beim Assistenten (claude_status): Sofort-Start möglich, Lauf unterwegs, wartende Start-Bitten."""
+        try:
+            erg = await self.hass.services.async_call(ASSISTENT_DOMAIN, ASSISTENT_STATUS, {}, blocking=True,
+                                                      return_response=True)
+        except Exception:  # noqa: BLE001 – dann wie bisher entscheiden
+            return {}
+        return erg if isinstance(erg, dict) else {}
 
     # ------------------------------------------------------------ Karte
 

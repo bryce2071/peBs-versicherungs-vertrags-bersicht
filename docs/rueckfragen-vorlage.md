@@ -5,8 +5,11 @@ geplante Claude-Aufgabe des **peBs Assistenten** – dieselbe, die dort die Doku
 Rückfragen beantwortet (Vorlage: `docs/auswertung-vorlage.md` im Repository peBs-Assistent). Eine eigene Aufgabe oder
 ein eigener Token ist nicht nötig:
 
-- **Sofort:** Die Integration startet die Aufgabe über den Dienst `pebs_assistent.sofort_test` (der API-Token bleibt im
-  Assistenten). Ohne Token kommen Rückfragen beim nächsten geplanten Lauf dran.
+- **Sofort:** Die Integration bittet den Assistenten über `pebs_assistent.claude_starten` (ab peBs Assistent 1.4.0),
+  die Aufgabe zu starten. Er startet nach einer kurzen Sammelpause, bei einem laufenden Lauf direkt danach, und fragt
+  vorher mit `offene_auftraege` (`nur_anzahl`) nach, ob noch etwas offen ist; im Text des Starts steht dann
+  „versicherungen-auftraege ids=…“. Der API-Token bleibt im Assistenten. Ältere Fassungen des Assistenten startet die
+  Integration über `pebs_assistent.sofort_test`. Ohne Token kommen Rückfragen beim nächsten geplanten Lauf dran.
 - **Mit dem nächsten Lauf / zu einem Zeitpunkt:** Die Uhrzeiten der geplanten Läufe kommen aus den Einstellungen des
   Assistenten.
 

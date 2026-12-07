@@ -284,3 +284,63 @@ def test_start_stop_raeumt_auf():
     assert hass.intervalle and hass.zustand_hoerer and hass.spaeter
     r.async_stop()
     assert not hass.intervalle and not hass.zustand_hoerer and not hass.spaeter
+
+
+def _assistent_ab_14(hass):
+    """Nachbau des peBs Assistenten ab 1.4.0: claude_starten merkt sich die Bitte, claude_status meldet den Stand."""
+    stand = {"aktiv": True, "wartet": {}, "letzter_start": "", "gemeldet": "", "laeuft": False}
+    bitten = []
+
+    def starten(daten):
+        bitten.append(copy.deepcopy(daten))
+        if not stand["aktiv"]:
+            return {"ok": True, "start": "aus", "hinweis": "Kein Sofort-Start eingerichtet."}
+        stand["wartet"].setdefault(daten["quelle"], []).extend(daten["ids"])
+        return {"ok": True, "start": "geplant", "laeuft": stand["laeuft"], "hinweis": "Die Aufgabe startet gleich."}
+
+    def feuern():  # der Assistent startet die Aufgabe für die wartenden Bitten
+        stand.update(wartet={}, letzter_start=UHR.jetzt.isoformat(), laeuft=True)
+
+    def melden():  # die Aufgabe meldet sich am Ende des Laufs
+        stand.update(gemeldet=UHR.jetzt.isoformat(), laeuft=False)
+        _lauf_melden(hass)
+
+    hass.services.async_register("pebs_assistent", "claude_starten", starten)
+    hass.services.async_register("pebs_assistent", "claude_status", lambda _d: {"ok": True, **copy.deepcopy(stand)})
+    return stand, bitten, feuern, melden
+
+
+def test_start_ueber_claude_starten_des_assistenten():
+    async def ablauf():
+        hass, u, r, starts = _aufbau(wartet=1)  # der Assistent hat selbst Dokumente – er stimmt den Start ab
+        stand, bitten, feuern, melden = _assistent_ab_14(hass)
+        await r.async_auftrag({"befund_id": BEFUND["id"], "text": "Werden beide noch abgebucht?", "wann": "sofort"})
+        eins = u.daten["auftraege"][0]
+        await hass.zeit_vor(seconds=31)
+        assert bitten == [{"quelle": "pebs_versicherungen", "ids": [eins["id"]]}] and starts == []
+        assert eins["starts"] == 1 and u.daten["sofort"]["gefeuert"]
+        # solange die Bitte beim Assistenten wartet, bittet eine weitere Frage nicht noch einmal
+        await r.async_auftrag({"text": "Und allgemein?", "wann": "sofort"})
+        zwei = u.daten["auftraege"][1]
+        await hass.zeit_vor(seconds=31)
+        assert len(bitten) == 1
+        # der Assistent startet; solange dieser Lauf unterwegs ist, kommt keine neue Bitte
+        feuern()
+        await hass.zeit_vor(minutes=5)
+        await hass.takt()
+        assert len(bitten) == 1
+        # der Lauf holt eine Rückfrage ab und meldet sich – für die andere kommt eine neue Bitte
+        await r.async_offene({"max": 1})
+        assert eins["status"] == "laeuft"
+        melden()
+        await hass.zeit_vor(seconds=21)
+        assert bitten[1] == {"quelle": "pebs_versicherungen", "ids": [zwei["id"]]} and zwei["starts"] == 1
+        # ohne Sofort-Start im Assistenten: keine Bitte, kein Start gezählt, kein Fehler
+        stand.update(wartet={}, aktiv=False)
+        await r.async_auftrag({"text": "Noch eine", "wann": "sofort"})
+        await hass.zeit_vor(seconds=31)
+        assert len(bitten) == 2 and u.daten["auftraege"][2]["starts"] == 0 and not u.daten["sofort"].get("fehler")
+        assert starts == []
+        r.async_stop()
+
+    laufen(ablauf())

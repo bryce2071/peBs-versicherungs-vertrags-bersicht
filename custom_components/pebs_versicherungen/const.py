@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -100,7 +100,9 @@ AUFTRAG_AKTIONEN = ("neu", "abbrechen", "entfernen", "gelesen", "uebernehmen")
 # Rückfragen an Claude – beantwortet von der geplanten Claude-Aufgabe des peBs Assistenten, die auch dessen
 # Dokumente auswertet. Sofort-Start über dessen Dienst sofort_test (API-Token liegt nur dort).
 ASSISTENT_DOMAIN = "pebs_assistent"
-ASSISTENT_START = "sofort_test"
+ASSISTENT_STARTEN = "claude_starten"  # ab peBs Assistent 1.4.0: Start mit Sammelpause, nach laufendem Lauf, Grenze
+ASSISTENT_STATUS = "claude_status"  # ab 1.4.0: Sofort-Start möglich, Lauf unterwegs, wartende Start-Bitten
+ASSISTENT_START = "sofort_test"  # ältere Fassungen: Start über den Test-Start
 ASSISTENT_SENSOR = "sensor.pebs_assistent_in_arbeit"  # sofort_start, letzte_auswertung, naechster_lauf, wartet_…
 AUFTRAG_UHRZEITEN = {"mittag": "12:00", "abend": "18:00", "morgen": "07:00"}  # heute Mittag, heute Abend, morgen früh
 AUFTRAG_STUNDEN = (1, 2, 3, 6, 12)  # Auswahl „in … Stunden“ in der Karte (der Dienst nimmt 1–48)
