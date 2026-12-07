@@ -232,3 +232,10 @@ def test_auszuege_anderer_konten_zaehlen_nicht_und_nur_alter_abgebucht():
     erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug("2025-10-31", "2026-02-27", alt_ab)])
     alt = next(v for v in erg["vertraege"] if v["id"] == vid_alt)
     assert "obwohl er um den 01.01.2026 fällig gewesen wäre" in alt["abbuchung_hinweis"]
+
+
+def test_datei_id_hin_und_zurueck():
+    k = "drive:/Ordner mit Ümläuten/Police 4711000 001.pdf"
+    assert vertraege.schluessel_aus_datei_id(vertraege.datei_id(k)) == k
+    assert "/" not in vertraege.datei_id(k) and "=" not in vertraege.datei_id(k)
+    assert not vertraege.schluessel_aus_datei_id("%%%")

@@ -14,6 +14,7 @@ Hand anlegen (Tagesgeld, Depot …), Dokumente zuordnen oder ignorieren.
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import re
@@ -59,6 +60,18 @@ def vertrag_id(schluessel: str) -> str:
 
 def dok_schluessel(beleg: dict[str, Any]) -> str:
     return f"{beleg.get('quelle') or 'dok'}:{beleg.get('id')}"
+
+
+def datei_id(schluessel: str) -> str:
+    """Dokumentschlüssel für einen Link („drive:/Ordner/Datei.pdf“ → base64url ohne Füllzeichen)."""
+    return base64.urlsafe_b64encode(schluessel.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def schluessel_aus_datei_id(dok_id: str) -> str | None:
+    try:
+        return base64.urlsafe_b64decode(dok_id + "=" * (-len(dok_id) % 4)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
 
 
 def _verwertbar(f: dict[str, Any]) -> bool:

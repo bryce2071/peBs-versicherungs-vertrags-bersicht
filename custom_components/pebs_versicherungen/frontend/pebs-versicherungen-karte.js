@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.3.2";
+const VERSION = "1.4.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -38,6 +38,9 @@ const datum = (iso) => {
   return s.length === 10 ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s;
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Kurzform eines Dokumentschlüssels für den Link (base64url, wie vertraege.datei_id)
+const b64url = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const LINK_GUELTIG_S = 6 * 3600; // signierte Links auf Dateien aus Synology Drive
 const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
 
 class PebsVersicherungenKarte extends HTMLElement {
@@ -50,6 +53,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._d = null;
     this._fehler = null;
     this._breite = 600;
+    this._links = {};
   }
 
   static getStubConfig() { return {}; }
@@ -103,11 +107,32 @@ class PebsVersicherungenKarte extends HTMLElement {
       const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "daten", service_data: {}, return_response: true });
       this._d = r.response || r;
       this._fehler = null;
+      await this._linksSignieren();
     } catch (err) {
       this._fehler = err?.message || String(err);
     }
     this._laedt = false;
     this._render();
+  }
+
+  // Dateien aus Synology Drive: signierte Links auf die Ansicht der Integration (nur für Administratoren)
+  async _linksSignieren(nur) {
+    if (!this._hass?.user?.is_admin || !this._d) return;
+    const schluessel = nur ? [nur] : [...new Set([...(this._d.dokumente || []), ...(this._d.vertraege || []).flatMap((v) => v.dokumente || [])]
+      .map((dk) => dk.schluessel).filter((k) => String(k || "").startsWith("drive:")))];
+    const jetzt = Date.now();
+    await Promise.all(schluessel.filter((k) => nur || !this._links[k] || jetzt - this._links[k].zeit > (LINK_GUELTIG_S - 900) * 1000).map(async (k) => {
+      try {
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${b64url(k)}`, expires: LINK_GUELTIG_S });
+        this._links[k] = { pfad: r.path, zeit: Date.now() };
+      } catch (err) { /* ohne Link bleibt der Titel ohne Verknüpfung */ }
+    }));
+  }
+
+  _dateiTitel(dk) {
+    if (dk.url) return `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>`;
+    const link = this._links[dk.schluessel];
+    return link ? `<a href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}">${esc(dk.titel)}</a>` : esc(dk.titel);
   }
 
   async _dienst(service, daten, neuLaden = true) {
@@ -198,6 +223,15 @@ class PebsVersicherungenKarte extends HTMLElement {
       return;
     }
     if (a === "drucken") return this._drucken();
+    if (a === "datei") {
+      const link = this._links[el.dataset.dok];
+      if (link && Date.now() - link.zeit < (LINK_GUELTIG_S - 600) * 1000) return undefined; // normaler Link
+      ev?.preventDefault();
+      await this._linksSignieren(el.dataset.dok);
+      const neu = this._links[el.dataset.dok];
+      if (neu && !window.open(neu.pfad, "_blank")) window.location.href = neu.pfad;
+      return undefined;
+    }
     if (a === "aufklappen") {
       const id = el.dataset.id;
       if (this._offen.has(id)) this._offen.delete(id); else this._offen.add(id);
@@ -566,7 +600,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (v.kuenftig) punkte.push({ datum: v.kuenftig.datum, wert: v.kuenftig.jahresbeitrag, text: `${eur(v.kuenftig.jahresbeitrag)}/Jahr (angekündigt)` });
     const verlauf = punkte.length > 1 ? `<h4>Preisverlauf (Jahresbeitrag)</h4>${this._linien({ reihen: [{ name: v.name, farbe: this._katFarbe(v.kategorie), punkte }], hoehe: 180, einheit: " €", minY: 0 })}` : "";
     const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
-    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)} <small>${esc(dk.art || "")}</small>${this._ordner(dk.schluessel) ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(this._ordner(dk.schluessel))}</span></div>` : ""}</li>`).join("");
+    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${this._dateiTitel(dk)} <small>${esc(dk.art || "")}</small>${this._ordner(dk.schluessel) ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(this._ordner(dk.schluessel))}</span></div>` : ""}</li>`).join("");
     const bef = befunde.map((b) => this._befund(b, true)).join("");
     return `<div class="v-detail">${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
@@ -861,7 +895,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       const auswahl = dk.art === "uebersicht" ? vertraege.filter((v) => v.id === gewaehlt) : vertraege;
       const nurVerknuepft = dk.verknuepft && namen ? ` <span class="nur-verknuepft">(${dk.verknuepft === "titel" ? "über die Nummer im Namen, " : ""}keine Daten gelesen)</span>` : "";
       const ordner = this._ordner(dk.schluessel);
-      return `<div class="dok ${st.art}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)}</b>
+      return `<div class="dok ${st.art}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${this._dateiTitel(dk)}</b>
         ${ordner ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(ordner)}</span></div>` : ""}
         <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : ""}${dk.ignoriert ? " · ignoriert" : ""}</div>
         ${st.art === "offen" ? `<div class="dok-grund">${esc(st.grund)}</div>` : ""}</div>

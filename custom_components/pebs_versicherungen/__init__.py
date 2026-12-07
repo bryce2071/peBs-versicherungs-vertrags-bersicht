@@ -38,6 +38,7 @@ from .const import (
     KARTE_URL,
     STATIC_URL,
 )
+from .datei import DateiAnsicht
 from .koordinator import Uebersicht
 from .vertraege import EINGABE_FELDER
 
@@ -169,6 +170,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_ERTRAG, _ertrag, SCHEMA_ERTRAG, optional)
     anmelden(DIENST_KAUF, _kauf, SCHEMA_KAUF, optional)
     anmelden(DIENST_PROBELAUF, _probelauf, SCHEMA_PROBE, SupportsResponse.ONLY)
+    # Dateien aus Synology Drive per Link öffnen
+    hass.http.register_view(DateiAnsicht())
     return True
 
 

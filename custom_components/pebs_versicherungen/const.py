@@ -4,13 +4,15 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
 STATIC_URL = "/pebs_versicherungen_dateien"
 KARTE_DATEI = "pebs-versicherungen-karte.js"
 KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
+# Dateien aus Synology Drive öffnen (über Home Assistant, nur für Administratoren)
+DATEI_URL = "/api/pebs_versicherungen/datei"
 
 SIGNAL_NEU = f"{DOMAIN}_neu"
 SPEICHER_VERSION = 1

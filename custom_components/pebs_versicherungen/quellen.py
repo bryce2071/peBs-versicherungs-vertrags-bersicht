@@ -275,7 +275,8 @@ async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_
     return gefunden[:12]
 
 
-async def webdav_text(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> str:
+async def webdav_datei(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> bytes:
+    """Inhalt einer Datei aus Synology Drive (WebDAV)."""
     import aiohttp  # noqa: PLC0415
 
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
@@ -285,7 +286,11 @@ async def webdav_text(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) ->
         async with session.get(url, auth=aiohttp.BasicAuth(zugang["user"], zugang["pw"])) as antwort:
             if antwort.status >= 400:
                 raise QuellenFehler(f"WebDAV: {pfad} nicht lesbar ({antwort.status}).")
-            daten = await antwort.read()
+            return await antwort.read()
+
+
+async def webdav_text(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> str:
+    daten = await webdav_datei(hass, zugang, pfad)
     if pfad.lower().endswith(".txt"):
         return daten.decode("utf-8", errors="replace")
     return await hass.async_add_executor_job(pdf_text, daten)
