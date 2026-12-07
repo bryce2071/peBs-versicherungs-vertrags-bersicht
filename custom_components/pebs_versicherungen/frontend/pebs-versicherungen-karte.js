@@ -8,7 +8,7 @@
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
  */
-const VERSION = "1.9.1";
+const VERSION = "1.9.2";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -407,7 +407,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "<b>Passt noch alles?</b> Rot = Steuer einbehalten, obwohl der Pauschbetrag reicht; orange = prüfen (z. B. Auftrag noch nicht eingetragen); grün = passt. Befunde lassen sich wie in der Prüfung beantworten oder an Claude weitergeben; weitere Hinweise und was passt, stehen zugeklappt darunter.",
         "<b>Vorschlag:</b> je Bank die erwarteten Erträge plus 25 % Puffer, auf 50 € aufgerundet; der Rest als Reserve dort, wo am meisten zu erwarten ist. „Übernehmen“ erst, wenn die Aufträge bei den Banken so erteilt sind.",
         "Dazu künftige Erträge aus Verträgen (z. B. Auszahlung einer Unfallversicherung mit Beitragsrückgewähr), Alternativen (Kinder, NV-Bescheinigung, Steuer zurückholen …) und alle Regeln mit Quelle und Stand.",
-        "<b>Eintragen:</b> Bei jeder Bank „Auftrag eintragen“ bzw. „Auftrag ändern“ (Betrag steht im Online-Banking oder auf der Jahressteuerbescheinigung), unter dem Namen ein Auftrag für eine weitere Bank. Ganz unten: Personen zuordnen, Kapitalerträge von Hand (gehen vor den Buchungen) und die Konten mit Kapitalerträgen.",
+        "<b>Eintragen:</b> Bei jeder Bank „Auftrag eintragen“ bzw. „Auftrag ändern“ (den Betrag zeigt das Online-Banking bzw. die App der Bank, meist unter „Service“ oder „Steuern“ → „Freistellungsauftrag“; die Jahressteuerbescheinigung nennt nur den genutzten Teil), unter dem Namen ein Auftrag für eine weitere Bank. Ganz unten: Personen zuordnen, Kapitalerträge von Hand (gehen vor den Buchungen) und die Konten mit Kapitalerträgen.",
         "<b>Rückfrage an Claude</b> zu den Freistellungsaufträgen ganz unten – Claude bekommt dafür die Zahlen dieses Tabs; die Antwort erscheint hier und lässt sich kopieren, teilen oder als Aufgabe anlegen.",
       ],
       vermoegen: [
@@ -1525,7 +1525,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       <details class="neu"><summary><ha-icon icon="mdi:plus"></ha-icon> Auftrag für ${esc(i.name)} eintragen</summary>
         <form data-form="fsa" class="formular reihe"><label>Bank<input name="bank" list="fsa-banken-${esc(i.id)}" placeholder="z. B. Musterbank"></label><label>Betrag (€)<input name="betrag" inputmode="decimal"></label><label>gültig seit<input name="seit" type="date"></label><input type="hidden" name="fuer" value="${esc(this._fsaFuer(i))}"><button class="knopf" type="submit">Eintragen</button></form>
         <datalist id="fsa-banken-${esc(i.id)}">${bankListe.map((b) => `<option value="${esc(b)}">`).join("")}</datalist>
-        <div class="klein">Den Betrag zeigt das Online-Banking (meist unter „Steuern“ oder „Freistellungsauftrag“) bzw. die Jahressteuerbescheinigung.</div></details>
+        <div class="klein">Den Betrag zeigt das Online-Banking bzw. die App der Bank (meist unter „Service“ oder „Steuern“ → „Freistellungsauftrag“) oder das Bestätigungsschreiben der Bank. Die Jahressteuerbescheinigung nennt nur, wie viel davon genutzt wurde.</div></details>
     </section>`;
   }
 

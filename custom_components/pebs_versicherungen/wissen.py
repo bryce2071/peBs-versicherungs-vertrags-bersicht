@@ -83,6 +83,11 @@ Q = {
                              "https://www.buhl.de/steuer/ratgeber/verlustbescheinigung-steuererklaerung/"),
     "kapest_zurueck": ("Zu viel gezahlte Kapitalertragsteuer über Anlage KAP zurückholen – bis zu vier Jahre",
                        "https://www.t-online.de/finanzen/ratgeber/steuern-recht/steuererklaerung/id_100075280/kapitalertragsteuer-zurueckfordern-fristen-antrag-und-unterlagen.html"),
+    "fsa_online": ("Freistellungsauftrag im OnlineBanking einsehen, einrichten, ändern oder widerrufen; Bestätigung der "
+                   "Bank aufbewahren (vr.de, Stand 12/2026)",
+                   "https://www.vr.de/privatkunden/news/freistellungsauftraege-pruefen.html"),
+    "jstb_spb": ("Jahressteuerbescheinigung: „Höhe des in Anspruch genommenen Sparer-Pauschbetrages“ – nur der genutzte "
+                 "Teil (ING, Stand 12/2026)", "https://www.ing.de/dokumente/hilfe_jstb/"),
     "avd_fsa": ("Altersvorsorgedepot ab 2027: kein Freistellungsauftrag nötig",
                 "https://aktienrenterechner.de/ratgeber/freistellungsauftrag-erklaert"),
     "frist": ("Finanzamt NRW – Abgabepflichten und -fristen", "https://www.finanzamt.nrw.de/steuerinfos/weitere-themen/steuererklaerung/abgabepflichten-und-fristen"),
@@ -298,6 +303,13 @@ FSA_WISSEN = [
              "Aufträge darf den Pauschbetrag nicht übersteigen. Ändern geht jederzeit; senken aber nur bis zu dem Betrag, "
              "der im Jahr schon genutzt wurde.",
      "q": ["fsa_regeln", "fsa"]},
+    {"titel": "Wo steht, welcher Auftrag gilt?",
+     "text": "Den Betrag eines bestehenden Auftrags zeigt das Online-Banking bzw. die Banking-App der Bank – meist unter "
+             "„Service“ oder „Steuern“ → „Freistellungsauftrag“; dort lässt er sich auch ändern. Außerdem bestätigt die "
+             "Bank jeden Auftrag schriftlich. Die Jahressteuerbescheinigung nennt dagegen nur, wie viel davon im Jahr "
+             "genutzt wurde („in Anspruch genommener Sparer-Pauschbetrag“). Für Kinderkonten ohne eigenes "
+             "Online-Banking gibt die Bank Auskunft.",
+     "q": ["fsa_online", "jstb_spb"]},
     {"titel": "Nachträglich erteilen",
      "text": "Ein Auftrag im Laufe des Jahres gilt fürs ganze Jahr – die Bank erstattet schon einbehaltene Steuer. Fürs "
              "abgelaufene Jahr geht das noch bis 31. Januar; danach nur über die Steuererklärung (Anlage KAP, bis vier "

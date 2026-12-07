@@ -794,7 +794,7 @@ def _status_text(t: dict[str, Any], i: dict[str, Any], j: int) -> str:
                 "bei der Bank prüfen (Datum, Betrag, Steuer-ID).")
     if s == "ohne_auftrag":
         return (f"Erträge ohne Steuerabzug ({br}) – dort liegt vermutlich schon ein Auftrag. Bitte mit Betrag "
-                "eintragen (steht im Online-Banking bzw. auf der Jahressteuerbescheinigung).")
+                "eintragen – das Online-Banking der Bank zeigt ihn unter „Freistellungsauftrag“.")
     if s == "ungenutzt":
         return f"Auftrag über {eur(t['auftrag'], 0)}, aber seit {j - 1} keine Erträge – der Betrag fehlt woanders."
     if s == "fast_voll":
