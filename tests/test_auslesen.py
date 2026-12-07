@@ -161,9 +161,143 @@ def test_hauptfaelligkeit_jeweils():
 
 
 def test_nummern_im_titel():
-    assert auslesen.nummern_im_titel("Police 4711000 001 - 2026-11-08 11-44.pdf") == ["4711000001"]
-    assert auslesen.nummern_im_titel("Police_4711000_003.pdf") == ["4711000003"]
+    # zuerst die ganze Nummer, danach Teilstücke (verknüpft wird nur bei genau einem passenden Vertrag)
+    assert auslesen.nummern_im_titel("Police 4711000 001 - 2026-11-08 11-44.pdf")[0] == "4711000001"
+    assert auslesen.nummern_im_titel("Police_4711000_003.pdf")[0] == "4711000003"
     assert auslesen.nummern_im_titel("Kfz-Police 98765432109-4") == ["98765432109"]
+    # Jahreszahl direkt dahinter: die Nummer allein gehört auch dazu
+    assert "1234567890" in auslesen.nummern_im_titel("Bauspar 1234567890 2026-03-07 09-36")
     # Datum, Uhrzeit und Zeitstempel sind keine Nummern
     for titel in ("Brief 2026-12-07 09-36", "Brief vom 08.11.2026", "Scan 20261207093600", "Rechnung 12345"):
         assert auslesen.nummern_im_titel(titel) == [], titel
+
+
+# Auskunft der AXA Lebensversicherung als Scan: Beschriftungen und Beträge stehen getrennt (erfundene Werte)
+AUSKUNFT = """AA
+Herrn
+Max Mustermann
+Sehr geehrter Herr Mustermann,
+Depot Beispielfonds
+AXA
+Leistung Hauptvers icherung
+abzügl ich:
+Lebensversicherung AG
+Unverbindl iche Gesamtleistung
+CLIP Fondsgebundene Lebensversicherung): 4711000 001
+bei einer angenommenen Wertentwicklung von 6,00 % des bei diesem Vertrag hinter
+legten
+kann sich zum 01.06.2035 folgende mögliche Leistung ergeben :
+Darlehen (Sachdarl ehen - Gegenwert in EUR z.Zt.)
+Datum :
+10.03. 2026
+30.000,00 EUR
+9.000, 00 EUR
+21.000, 00 EUR
+Zu dieser Versicherung wurde ein Policendarlehen gewährt, das mit jeder Leistung
+vorrangig verrechnet wird.
+Seite 2 zum Schre iben vom 10.03.2026
+CLIP (Fondsgebundene Lebensvers icherung): 4711000 001
+AA
+Sehr geehrter Herr Mustermann,
+auf Ihre Anfrage geben wir gerne Auskunft.
+Leistung bei Rückkauf
+Zwischensumme
+abzüglich
+CLIP (Fondsgebundene Lebensversicherung): 4711000 001
+Rückvergütung insgesamt
+Zu Ihrer Versicherung ergibt sich derzeit folgendes Anlageergebnis :
+100,000 Anteilse inhe iten aus dem Depot Beispielfonds
+Auf der Basis des Anlageergebn isses, bewertet mit dem Kurs vom 20.02.2026, ergibt
+sich zum 01. 03.2026 folgender Wert :
+Darlehen (Sachdarl ehen - Gegenwert in EUR Z.Zt.)
+Datum :
+10.03.2026
+20.000,00 EUR
+20.000,00 EUR
+6.000,00 EUR
+14.000, 00 EUR
+000123456
+"""
+
+
+def test_axa_auskunft_rueckkauf_darlehen_prognose():
+    b = auslesen.beleg_lesen({"id": 40, "titel": "Scan", "datum": "2026-11-08", "text": AUSKUNFT}, NAMEN)
+    assert [f["nummer"] for f in b["vertraege"]] == ["4711000 001"]
+    w = b["vertraege"][0]["werte"]
+    assert (w["rueckkaufswert"], w["darlehen"], w["auszahlung"], w["stand"]) == (20000.0, 6000.0, 14000.0, "2026-03-01")
+    assert w["ablauf_prognose_6"] == 30000.0 and w["ablauf_datum"] == "2035-06-01"
+
+
+def test_auskunft_ohne_darlehen():
+    text = ("auf Ihre Anfrage geben wir gerne Auskunft.\nLeistung bei Rückkauf\nRückvergütung insgesamt\n"
+            "CLIP (Fondsgebundene Lebensversicherung) : 4711000 003\nsich zum 01.03. 2026 folgender Wert :\nDatum :\n"
+            "10.03. 2026\n12.345, 67 EUR\n12.345,67 EUR\nAA\n")
+    f = auslesen.beleg_lesen({"id": 41, "titel": "Scan", "datum": "2026-11-08", "text": text}, NAMEN)["vertraege"][0]
+    assert f["nummer"] == "4711000 003" and "darlehen" not in f["werte"]
+    assert f["werte"]["rueckkaufswert"] == 12345.67 and f["werte"]["auszahlung"] == 12345.67
+
+
+def test_angebotenes_darlehen_ist_kein_bestehendes():
+    text = ("Darlehensvertrag\nzur Versicherungsnummer: 4711000 001\nvereinbaren ein Policendarlehen in Höhe von "
+            "5.000,00 EUR (Darlehenssumme) zu den\nnachstehenden Bedingungen:\nDie Zinsrate beträgt 20,00 EUR")
+    f = auslesen.beleg_lesen({"id": 42, "titel": "Darlehen", "datum": "2026-11-04", "text": text}, NAMEN)["vertraege"][0]
+    assert "darlehen" not in (f.get("werte") or {})
+
+
+# Girokonto-Auszug: Kopf je Blatt, Buchungen mit umbrochenem Verwendungszweck (erfundene Werte)
+AUSZUG = """erstellt am Blatt von
+Kontonummer
+Bitte beachten Sie die Hinweise auf der Rückseite oder am Ende des Dokuments
+1234567
+ 1/2026
+ 1 1530.01.2026 22:58
+Kontoauszug
+alter Kontostand vom 30.12.2025
+Wert Vorgang
+ 1.000,00 H
+02.01. 31.12. Basislastschrift  80,00 S
+ Beispielbank AG
+ FINANZIERUNGSNR.123 EREF: 1 MREF: 2 CRED: DE1
+02.01. 02.01. Basislastschrift  40,00 S
+ AXA Lebensversicherung AG
+ Vertrag 4711000 001 40,00. EUR BTR. 01/26 EREF: 12345
+ 6789012/0001 MREF: 200 CRED: DE00
+02.01. 02.01. Basislastschrift  15,00 S
+ AXA Versicherung Aktiengesellschaft
+ Unfallversicherung mit Beitragsrueckzahlung 1234567890
+ 5 BTR. 01/26 15,00. EUR EREF: 1 MREF: 2
+ Übertrag auf Blatt 2 2.000,00 H
+erstellt am Blatt von
+Kontonummer
+Wert Vorgang
+02.01. 02.01. Basislastschrift  312,50 S
+ AXA Versicherung Aktiengesellschaft
+ Kfz-Versicherung 11122233344 XY-AB 123 BTR. 01/26 312,
+ 50. EUR EREF: 1
+02.01. 02.01. Dauerauftragsbelast 25,00 S
+ Erika Mustermann
+ Sparen
+02.01. 02.01. Überweisungsgutschr. 21,44 H
+ AXA Versicherung AG
+ Erstattung
+neuer Kontostand vom 30.01.2026
+"""
+
+
+def test_kontoauszug_abbuchungen_zu_vertraegen():
+    titel = "1234567_2026_Nr.001_Kontoauszug_vom_2026.01.31_20260201.pdf"
+    b = auslesen.beleg_lesen({"id": "auszug", "titel": titel, "datum": "2026-02-01", "text": AUSZUG}, NAMEN)
+    assert b["art"] == "bankauszug" and b["vertraege"] == []
+    assert b["zeitraum"] == {"von": "2025-12-30", "bis": "2026-01-30"}
+    ab = b["abbuchungen"]
+    assert [(a["datum"], a["betrag"]) for a in ab] == [("2026-01-02", 40.0), ("2026-01-02", 15.0),
+                                                       ("2026-01-02", 312.5)]
+    # umbrochene Nummer wieder zusammen, Referenzen (EREF/MREF) weggelassen
+    assert "12345678905" in ab[1]["zweck"] and "EREF" not in ab[0]["zweck"]
+
+
+def test_konto_aus_titel():
+    from custom_components.pebs_versicherungen import konto
+
+    assert konto.konto_aus_titel("1234567_2026_Nr.001_Kontoauszug_vom_2026.01.31_2026.pdf") == "1234567"
+    assert konto.konto_aus_titel("BHW Kontoauszug 2025") is None

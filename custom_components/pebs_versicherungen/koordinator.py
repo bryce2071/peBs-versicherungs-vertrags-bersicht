@@ -19,7 +19,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import auslesen, diagramme, krypto, pruefung, quellen, steuern, vertraege, wissen
+from . import auslesen, diagramme, konto, krypto, pruefung, quellen, steuern, vertraege, wissen
 from .const import (
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
@@ -235,8 +235,10 @@ class Uebersicht:
                "korrespondent": meta.get("korrespondent")}
         beleg = await self.hass.async_add_executor_job(auslesen.beleg_lesen, dok, lesen)
         relevant = auslesen.relevant(beleg, meta.get("titel") or "", text)
+        # Kontoauszüge zählen nicht als Vertragsdokument, ihre Abbuchungen zu Verträgen werden aber gebraucht
+        behalten = relevant or beleg.get("art") == "bankauszug"
         return {"geaendert": meta.get("geaendert"), "leser": LESER_VERSION, "meta": meta, "relevant": relevant,
-                "beleg": beleg if relevant else None}
+                "beleg": beleg if behalten else None}
 
     async def _paperless(self, lesen: dict[str, str], meldungen: list[str]) -> None:
         zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
@@ -363,7 +365,13 @@ class Uebersicht:
     def _berechnen(k: dict[str, Any], daten: dict[str, Any]) -> dict[str, Any]:
         heute = k["heute"]
         belege = []
+        auszuege = []
         for schluessel, eintrag in daten["belege"].items():
+            b = eintrag.get("beleg") or {}
+            if b.get("art") == "bankauszug":
+                auszuege.append({"zeitraum": b.get("zeitraum") or {}, "abbuchungen": b.get("abbuchungen") or [],
+                                 "dokument": schluessel,
+                                 "konto": konto.konto_aus_titel((eintrag.get("meta") or {}).get("titel"))})
             if not eintrag.get("relevant") or not eintrag.get("beleg"):
                 continue
             meta = eintrag.get("meta") or {}
@@ -373,7 +381,7 @@ class Uebersicht:
                       "datum": b.get("datum") or meta.get("datum")})
             belege.append(b)
         eingaben = daten["eingaben"]
-        erg = vertraege.zusammenfuehren(belege, eingaben, heute)
+        erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege)
         vs = erg["vertraege"]
         for v in vs:
             v["personen_namen"] = [k["personen"].get(p, p.split(".")[-1]) for p in v.get("personen") or []]
@@ -401,7 +409,8 @@ class Uebersicht:
             "version": VERSION, "stand": dt_util.now().isoformat(timespec="seconds"), "heute": heute,
             "personen": [{"id": p, "name": n} for p, n in k["personen"].items()], "haushalt": k["haushalt"],
             "kategorien": wissen.KATEGORIEN, "sparten": {s: w["name"] for s, w in wissen.SPARTEN.items()},
-            "vertraege": vs, "dokumente": erg["dokumente"], "pruefung": pr, "steuern": st, "krypto": kr,
+            "vertraege": vs, "dokumente": erg["dokumente"], "konto": erg.get("konto"), "pruefung": pr, "steuern": st,
+            "krypto": kr,
             "diagramme": dg, "verlauf": dict(sorted(daten["verlauf"].items())[-60:]),
             "anlage_wissen": wissen.ANLAGE_WISSEN, "krypto_tipps": wissen.KRYPTO_TIPPS,
             "quellen": {s: wissen.quelle(s) for s in wissen.Q}, "stand_wissen": wissen.STAND_WISSEN,

@@ -172,7 +172,17 @@
     },
     "daten": {
       "name": "Get data",
-      "description": "Returns the complete result (contracts, findings, taxes, crypto, charts) – for the card and automations."
+      "description": "Returns the result (contracts, documents, findings, taxes, crypto, charts) – for the card and automations. Without fields everything, otherwise only the chosen parts.",
+      "fields": {
+        "teile": {
+          "name": "Parts",
+          "description": "Only these parts, e.g. vertraege, dokumente, konto or pruefung.befunde."
+        },
+        "felder": {
+          "name": "Fields",
+          "description": "For lists only these fields per entry, e.g. name, status, abbuchungen."
+        }
+      }
     },
     "vertrag_speichern": {
       "name": "Correct contract",

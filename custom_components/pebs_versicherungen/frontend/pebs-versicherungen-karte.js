@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.1.0";
+const VERSION = "1.3.2";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -140,7 +140,8 @@ class PebsVersicherungenKarte extends HTMLElement {
     else if (!d) inhalt = `<div class="leer">Lade Daten …</div>`;
     else if (!(d.vertraege || []).length) inhalt = `<div class="leer">Noch keine Verträge gefunden. Läuft die Integration gerade an, kommen die Dokumente in ein paar Minuten (Status: ${esc(status?.state || "–")}).</div>`;
     else inhalt = this[`_tab_${this._tab}`]?.() ?? "";
-    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span></button>`).join("");
+    const offen = d ? this._offeneDokumente() : 0;
+    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span>${k === "dokumente" && offen ? `<span class="zaehler" title="${offen} offen">${offen}</span>` : ""}</button>`).join("");
     const zustand = status?.state || "–";
     this.shadowRoot.innerHTML = `
       <style>${this._css()}</style>
@@ -523,6 +524,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ablauf_gesamt: "Ablaufleistung prognostiziert", ablauf_prognose_4: "Prognose bei 4 %", ablauf_prognose_6: "Prognose bei 6 %", todesfall: "Todesfallleistung",
       beitragssumme: "Summe gezahlter Beiträge", rente_garantiert: "garantierte Rente/Monat", kapital_garantiert: "garantiertes Kapital",
       bausparsumme: "Bausparsumme", guthaben: "Guthaben", guthabenzinsen: "Guthabenzinsen", darlehen: "Policendarlehen",
+      auszahlung: "Auszahlung bei Kündigung",
       drv_anwartschaft: "Rente bisher (Monat)", drv_hochrechnung: "Rente hochgerechnet (Monat)", drv_erwerbsminderung: "Erwerbsminderungsrente (Monat)",
       wert: "Wert", investiert: "investiert", gewinn: "Gewinn/Verlust",
     };
@@ -549,6 +551,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${werteZeilen}
       ${zeile("Stand der Werte", werte.stand ? datum(werte.stand) : "")}
       ${zeile("Status", v.hinweis_status ? esc(v.hinweis_status) : "")}
+      ${zeile("Abbuchungen", (v.abbuchungen || []).length ? `${v.abbuchungen.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}`).join("<br>")}<br><small>laut Kontoauszug${v.abbuchungen.length > 6 ? `, ${v.abbuchungen.length} insgesamt` : ""}</small>` : "")}
+      ${zeile("Kontoauszug", v.abbuchung_hinweis ? esc(v.abbuchung_hinweis) : "")}
       ${zeile("Vermutlich", v.vermutlich_zu ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vermutlich_zu)}">${esc(this._vertragName(v.vermutlich_zu))}</a> <button class="knopf flach" data-aktion="antrag-zuordnen" data-id="${esc(v.id)}" data-ziel="${esc(v.vermutlich_zu)}">Dokumente dort zuordnen</button>` : "")}
       ${zeile("Notiz", esc(v.notiz || ""))}
       ${zeile("Vorgänger", v.vorgaenger ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vorgaenger)}">${esc(this._vertragName(v.vorgaenger))}</a>` : "")}
@@ -562,7 +566,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (v.kuenftig) punkte.push({ datum: v.kuenftig.datum, wert: v.kuenftig.jahresbeitrag, text: `${eur(v.kuenftig.jahresbeitrag)}/Jahr (angekündigt)` });
     const verlauf = punkte.length > 1 ? `<h4>Preisverlauf (Jahresbeitrag)</h4>${this._linien({ reihen: [{ name: v.name, farbe: this._katFarbe(v.kategorie), punkte }], hoehe: 180, einheit: " €", minY: 0 })}` : "";
     const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
-    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)} <small>${esc(dk.art || "")}</small></li>`).join("");
+    const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)} <small>${esc(dk.art || "")}</small>${this._ordner(dk.schluessel) ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(this._ordner(dk.schluessel))}</span></div>` : ""}</li>`).join("");
     const bef = befunde.map((b) => this._befund(b, true)).join("");
     return `<div class="v-detail">${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
@@ -815,23 +819,64 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   // ------------------------------------------------------------------ Tab: Dokumente
 
+  // Ordner einer Datei aus Synology Drive („drive:/Ordner/Datei.pdf“) – dort lässt sie sich nicht per Klick öffnen
+  _ordner(schluessel) {
+    const s = String(schluessel || "");
+    if (!s.startsWith("drive:")) return "";
+    return s.slice(6).split("/").slice(0, -1).filter(Boolean).join(" / ");
+  }
+
+  // Zustand eines Dokuments: ok (zugeordnet, nichts offen), offen (Entscheidung nötig), ignoriert
+  _dokStatus(dk) {
+    if (dk.ignoriert) return { art: "ignoriert", grund: "ignoriert" };
+    const vs = (dk.vertraege || []).map((id) => (this._d.vertraege || []).find((v) => v.id === id)).filter(Boolean);
+    if (!vs.length) return { art: "offen", grund: "keinem Vertrag zugeordnet – Vertrag wählen oder ignorieren" };
+    if (dk.art !== "uebersicht") {
+      const angebot = vs.find((v) => v.status === "unbestaetigt");
+      if (angebot) return { art: "offen", grund: `„${angebot.name}“ ist nur aus einem Angebot oder Antrag bekannt – dem abgeschlossenen Vertrag zuordnen oder ignorieren` };
+      const unklar = vs.find((v) => v.status === "unklar");
+      if (unklar) return { art: "offen", grund: `Vertrag unklar${unklar.hinweis_status ? `: ${unklar.hinweis_status}` : ""} – Status beim Vertrag klären` };
+    }
+    return { art: "ok", grund: "" };
+  }
+
+  _offeneDokumente() {
+    return (this._d?.dokumente || []).filter((dk) => this._dokStatus(dk).art === "offen").length;
+  }
+
   _tab_dokumente() {
     const d = this._d; const zuordnung = d.eingaben?.zuordnung || {};
     const vertraege = (d.vertraege || []).filter((v) => v.quelle !== "krypto");
     const option = (v, gewaehlt) => `<option value="${esc(v.id)}" ${v.id === gewaehlt ? "selected" : ""}>${esc(v.name)}${v.nummer ? ` (${esc(v.nummer)})` : ""}</option>`;
-    const zeilen = (d.dokumente || []).map((dk) => {
+    const RANG = { offen: 0, ok: 1, ignoriert: 2 };
+    const ICON = { offen: "mdi:alert-circle", ok: "mdi:check-circle", ignoriert: "mdi:eye-off-outline" };
+    const TITEL = { offen: "Entscheidung nötig", ok: "zugeordnet, nichts offen", ignoriert: "ignoriert" };
+    const doks = (d.dokumente || []).map((dk) => ({ dk, st: this._dokStatus(dk) }));
+    // Offene zuerst, dann erledigte, ignorierte zuletzt – jeweils das neueste oben (Reihenfolge der Daten)
+    const sortiert = doks.map((x, i) => ({ ...x, i })).sort((a, b) => RANG[a.st.art] - RANG[b.st.art] || a.i - b.i);
+    const zeilen = sortiert.map(({ dk, st }) => {
       const namen = (dk.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
       const gewaehlt = zuordnung[dk.schluessel] || "";
       // Eine Übersicht nennt viele Verträge – einem einzelnen zugeordnet, landeten alle darin; nur ignorieren
       const auswahl = dk.art === "uebersicht" ? vertraege.filter((v) => v.id === gewaehlt) : vertraege;
       const nurVerknuepft = dk.verknuepft && namen ? ` <span class="nur-verknuepft">(${dk.verknuepft === "titel" ? "über die Nummer im Namen, " : ""}keine Daten gelesen)</span>` : "";
-      return `<div class="dok ${dk.ignoriert ? "ignoriert" : ""}"><div><b>${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)}</b>
-        <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : dk.ignoriert ? " · ignoriert" : " · <i>keinem Vertrag zugeordnet</i>"}</div></div>
+      const ordner = this._ordner(dk.schluessel);
+      return `<div class="dok ${st.art}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)}</b>
+        ${ordner ? `<div class="pfad"><ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(ordner)}</span></div>` : ""}
+        <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : ""}${dk.ignoriert ? " · ignoriert" : ""}</div>
+        ${st.art === "offen" ? `<div class="dok-grund">${esc(st.grund)}</div>` : ""}</div>
         <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}" data-gespeichert="${esc(gewaehlt)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${auswahl.map((v) => option(v, gewaehlt)).join("")}</select><button class="knopf" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}" hidden>übernehmen</button></div></div>`;
     }).join("");
+    const anzahl = { offen: 0, ok: 0, ignoriert: 0 };
+    doks.forEach(({ st }) => { anzahl[st.art] += 1; });
+    const zusammenfassung = anzahl.offen
+      ? `<div class="dok-stand offen"><ha-icon icon="mdi:alert-circle"></ha-icon><div><b>${anzahl.offen} ${anzahl.offen === 1 ? "Dokument braucht" : "Dokumente brauchen"} eine Entscheidung</b> – sie stehen oben. Vertrag wählen oder „ignorieren“, dann „übernehmen“.<div class="klein">${anzahl.ok} zugeordnet · ${anzahl.ignoriert} ignoriert</div></div></div>`
+      : `<div class="dok-stand ok"><ha-icon icon="mdi:check-circle"></ha-icon><div><b>Alle Dokumente zugeordnet</b> – nichts zu tun.<div class="klein">${anzahl.ok} zugeordnet · ${anzahl.ignoriert} ignoriert</div></div></div>`;
     const q = d.status?.quellen || {};
     const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
-    return `<ul class="klein">${quellen}</ul><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Falsch oder gar nicht zugeordnet? Vertrag oder „ignorieren“ wählen – dann erscheint „übernehmen“. Übersichten lassen sich nur ignorieren.</div><div class="dokumente">${zeilen}</div>`;
+    const ko = d.konto || {};
+    const konto = ko.auszuege ? `<li><b>Kontoauszüge</b>: ${ko.auszuege} (${datum(ko.von)} bis ${datum(ko.bis)}) · ${ko.zugeordnet || 0} von ${ko.abbuchungen || 0} Abbuchungen zu Versicherungen einem Vertrag zugeordnet${(ko.zeitraeume || []).length > 1 ? ` · Lücken zwischen ${ko.zeitraeume.length} Zeiträumen` : ""}</li>` : "";
+    return `${zusammenfassung}<div class="dokumente">${zeilen}</div><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.</div><ul class="klein">${quellen}${konto}</ul>`;
   }
 
   // ------------------------------------------------------------------ Tab: Wissen
@@ -944,6 +989,18 @@ class PebsVersicherungenKarte extends HTMLElement {
       .dok { display: flex; justify-content: space-between; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--rand); flex-wrap: wrap; } .dok.ignoriert { opacity: .55; }
       .dok-zuordnen { display: flex; gap: 6px; align-items: center; } .dok-zuordnen select { max-width: 240px; }
       .nur-verknuepft { color: var(--secondary-text-color); font-style: italic; }
+      .dok { align-items: flex-start; } .dok-text { flex: 1 1 260px; min-width: 0; }
+      .dok-icon { --mdc-icon-size: 22px; flex: 0 0 22px; margin-top: 1px; }
+      .dok-icon.ok { color: #0aac23; } .dok-icon.offen { color: #dc3c3d; } .dok-icon.ignoriert { color: var(--secondary-text-color); }
+      .dok.offen { background: color-mix(in srgb, #dc3c3d 7%, transparent); border-radius: 8px; }
+      .dok-grund { color: #dc3c3d; font-size: 13px; font-weight: 500; margin-top: 2px; }
+      .pfad { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; user-select: text; word-break: break-word; }
+      .pfad ha-icon { --mdc-icon-size: 15px; flex: 0 0 15px; }
+      .dok-stand { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; margin: 4px 0 10px; }
+      .dok-stand ha-icon { --mdc-icon-size: 26px; flex: 0 0 26px; }
+      .dok-stand.offen { background: color-mix(in srgb, #dc3c3d 12%, transparent); } .dok-stand.offen ha-icon { color: #dc3c3d; }
+      .dok-stand.ok { background: color-mix(in srgb, #0aac23 12%, transparent); } .dok-stand.ok ha-icon { color: #0aac23; }
+      .tab .zaehler { background: #dc3c3d; color: #fff; border-radius: 10px; font-size: 11px; font-weight: 700; padding: 0 6px; margin-left: 4px; line-height: 18px; }
       [hidden] { display: none !important; }
       details.neu, details.bearbeiten { margin: 10px 0; }
       @media print { .tabs, .knoepfe, details.bearbeiten, form { display: none; } }

@@ -20,7 +20,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from . import wissen
+from . import konto, wissen
 from .auslesen import _aehnlich, geschwister, jahresbeitrag, nummer_norm, nummern_im_titel
 
 # Felder, die eine Eingabe überschreiben darf
@@ -90,8 +90,11 @@ def _gruppen_schluessel(f: dict[str, Any], beleg: dict[str, Any]) -> str:
 # ---------------------------------------------------------------- Hauptfunktion
 
 def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | None = None,
-                    heute: str | None = None) -> dict[str, Any]:
-    """Belege → Verträge. ``belege`` = [{quelle, id, titel, datum, art, versicherer, vertraege, url}]."""
+                    heute: str | None = None, auszuege: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Belege → Verträge. ``belege`` = [{quelle, id, titel, datum, art, versicherer, vertraege, url}].
+
+    ``auszuege`` = Kontoauszüge [{zeitraum: {von, bis}, abbuchungen: [...]}] – zeigen, welche Verträge abgebucht werden.
+    """
     heute = _heute(heute)
     eingaben = eingaben or {}
     zuordnung: dict[str, str] = dict(eingaben.get("zuordnung") or {})
@@ -149,16 +152,20 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
     for v in vertraege:
         if v["id"] in aenderung:
             _eingabe_anwenden(v, aenderung[v["id"]], heute)
+    # Abbuchungen laut Kontoauszug – auch, ob von doppelten Verträgen der ältere noch abgebucht wird
+    kontostand = konto.zuordnen(vertraege, auszuege or [])
+    for v in vertraege:
         _abgeleitet(v, heute)
         for d in v["dokumente"]:
             if d["schluessel"] in dokumente:
                 dokumente[d["schluessel"]]["vertraege"].append(v["id"])
 
     _namen_eindeutig(vertraege)
+    konto.hinweise(vertraege)
     _unbestaetigte_zuordnen(vertraege)
     vertraege.sort(key=_sortierung)
     return {"vertraege": vertraege, "dokumente": sorted(dokumente.values(), key=lambda d: str(d.get("datum") or ""),
-                                                          reverse=True)}
+                                                          reverse=True), "konto": kontostand}
 
 
 def _ohne_daten_verknuepfen(vertraege: list[dict[str, Any]], belege: list[dict[str, Any]],

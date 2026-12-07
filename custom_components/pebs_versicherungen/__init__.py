@@ -72,11 +72,31 @@ SCHEMA_KAUF = vol.Schema({
     vol.Optional("art", default="kauf"): vol.In(("kauf", "verkauf", "reward", "staking")),
     vol.Optional("referenz"): cv.string, vol.Optional("loeschen"): cv.string,
 })
+SCHEMA_DATEN = vol.Schema({vol.Optional("teile"): vol.All(cv.ensure_list, [cv.string]),
+                           vol.Optional("felder"): vol.All(cv.ensure_list, [cv.string])})
 SCHEMA_PROBE = vol.All(
     cv.has_at_least_one_key("text", "dokument"),
     vol.Schema({vol.Optional("text"): cv.string, vol.Optional("titel", default=""): cv.string,
                 vol.Optional("dokument"): cv.string}),
 )
+
+
+def _auswahl(erg: dict[str, Any], teile: list[str] | None, felder: list[str] | None) -> dict[str, Any]:
+    """Nur bestimmte Teile des Ergebnisses („vertraege“, „pruefung.befunde“), bei Listen nur bestimmte Felder."""
+    if teile:
+        aus: dict[str, Any] = {}
+        for teil in teile:
+            wert: Any = erg
+            for k in teil.split("."):
+                wert = wert.get(k) if isinstance(wert, dict) else None
+            aus[teil] = wert
+        erg = aus
+    if felder:
+        def kurz(x: Any) -> Any:
+            return {f: x[f] for f in felder if f in x} if isinstance(x, dict) else x
+
+        erg = {k: [kurz(x) for x in v] if isinstance(v, list) else v for k, v in erg.items()}
+    return erg
 
 
 def _uebersicht(hass: HomeAssistant) -> Uebersicht:
@@ -94,7 +114,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _daten(call: ServiceCall) -> ServiceResponse:
         u = _uebersicht(hass)
-        return {**u.ergebnis, "status": u.status}
+        return _auswahl({**u.ergebnis, "status": u.status}, call.data.get("teile"), call.data.get("felder"))
 
     async def _vertrag(call: ServiceCall) -> ServiceResponse:
         felder = {k: v for k, v in call.data.items() if k != "vertrag_id"}
@@ -139,7 +159,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     optional = SupportsResponse.OPTIONAL
     anmelden(DIENST_AKTUALISIEREN, _aktualisieren, None, optional)
-    anmelden(DIENST_DATEN, _daten, None, SupportsResponse.ONLY)
+    anmelden(DIENST_DATEN, _daten, SCHEMA_DATEN, SupportsResponse.ONLY)
     anmelden(DIENST_VERTRAG, _vertrag, SCHEMA_VERTRAG, optional)
     anmelden(DIENST_VERTRAG_ANLEGEN, _anlegen, SCHEMA_ANLEGEN, optional)
     anmelden(DIENST_VERTRAG_LOESCHEN, _loeschen, SCHEMA_ID, optional)

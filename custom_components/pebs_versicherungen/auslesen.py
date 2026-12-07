@@ -184,9 +184,11 @@ def versicherer(text: str, korrespondent: str | None = None) -> str | None:
 # ---------------------------------------------------------------- Vertragsnummern
 
 # „Versicherungs-Nr.: 12345678901“, „Kfz-Versicherung Nr. 98765432109“, „Vertragsnummer 1234567890“,
-# „Nr.: 4711000 001“, „bAV Nr. 1.2 345 678.90“, „Versicherungsschein-Nummer: 1.23.4567890“
+# „Nr.: 4711000 001“, „bAV Nr. 1.2 345 678.90“, „Versicherungsschein-Nummer: 1.23.4567890“,
+# „CLIP (Fondsgebundene Lebensversicherung) : 4711000 001“ (Schreiben der AXA Lebensversicherung)
 _NUMMER_ANKER = re.compile(
     r"(?:versicherungs(?:schein)?[- ]?(?:nr|nummer)|vertrags[- ]?(?:nr|nummer)|police[- ]?(?:nr|nummer)|"
+    r"\([^()\n]{0,60}?versicherung\s?\)\s*:|"
     r"vnr|ihre nr|(?<![a-zäöü])nr)\.?\s*:?\s*"
     r"(?:[A-Za-zäöüÄÖÜß+/-]{0,40}?\s)?"  # z. B. „Unfallversicherung mit … Beitragsrückzahlung“ vor der Nummer
     r"\[?((?:\d[\d .]{4,18}\d|[\dX]{6,14}))\b",
@@ -240,12 +242,16 @@ def nummern_im_titel(titel: str | None) -> list[str]:
     """
     aus: list[str] = []
     for m in _TITEL_NUMMER.finditer(re.sub(r"_+", " ", str(titel or ""))):
-        roh = m.group(1).strip(" .")
-        n = nummer_norm(roh)
-        if not _plausible_nummer(roh) or DATUM_RE.fullmatch(roh) or _ZEITSTEMPEL.fullmatch(n):
-            continue
-        if n not in aus:
-            aus.append(n)
+        # „1234567890 2026“: die Jahreszahl dahinter gehört nicht zur Nummer – auch Teilstücke prüfen
+        teile = m.group(1).split(" ")
+        for i in range(len(teile)):
+            for j in range(len(teile), i, -1):
+                roh = " ".join(teile[i:j]).strip(" .")
+                n = nummer_norm(roh)
+                if not _plausible_nummer(roh) or DATUM_RE.fullmatch(roh) or _ZEITSTEMPEL.fullmatch(n):
+                    continue
+                if n not in aus:
+                    aus.append(n)
     return aus
 
 
@@ -392,6 +398,63 @@ def dokument_art(titel: str, text: str) -> str:
     return "sonstiges"
 
 
+# ---------------------------------------------------------------- Kontoauszug: Abbuchungen zu Verträgen
+
+# „02.01. 31.12. Basislastschrift 851,40 S“ (Buchungstag, Wert, Vorgang, Betrag, Soll/Haben)
+_BUCHUNG = re.compile(r"^(\d{2})\.(\d{2})\.\s*(?:\d{2}\.\d{2}\.\s*)?(\D.{1,60}?)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+([SH])$")
+_BUCHUNG_ENDE = re.compile(r"^(?:[üu]bertrag (?:auf|von) blatt|erstellt am|neuer kontostand|alter kontostand|"
+                           r"wert vorgang|bu-tag|kontonummer|bitte beachten)", re.IGNORECASE)
+# Nur Abbuchungen, die zu Versicherungen, Vorsorge oder Sparen gehören, werden behalten
+_ZU_VERTRAG = re.compile(r"versicher|vers\.|bauspar|pensionskasse|sterbekasse|police", re.IGNORECASE)
+
+
+def kontoauszug_lesen(text: str, titel: str = "") -> dict[str, Any]:
+    """Zeitraum und Abbuchungen zu Verträgen aus einem Girokonto-Auszug.
+
+    Der Verwendungszweck ist im Auszug auf feste Breite umbrochen – die Zeilen werden ohne Leerzeichen
+    zusammengesetzt, damit Nummern wie „1234567890 / 5“ wieder zusammenhängen.
+    """
+    t = _LEER.sub(" ", str(text or "").replace("\r", "\n"))  # Auszüge sind digital – keine OCR-Reparatur nötig
+    von = _datum_nach(t, r"alter kontostand vom", 5)
+    bis = _datum_nach(t, r"neuer kontostand vom", 5)
+    if not bis:
+        m = re.search(r"vom[_ ](\d{4})\.(\d{2})\.(\d{2})", titel or "")
+        bis = datum(f"{m.group(3)}.{m.group(2)}.{m.group(1)}") if m else None
+    roh: list[dict[str, Any]] = []
+    aktuell: dict[str, Any] | None = None
+    for zeile in t.split("\n"):
+        z = zeile.strip()
+        m = _BUCHUNG.match(z)
+        if m:
+            aktuell = {"tag": int(m.group(1)), "monat": int(m.group(2)), "vorgang": m.group(3).strip(),
+                       "betrag": zahl(m.group(4)), "soll": m.group(5) == "S", "zeilen": []}
+            roh.append(aktuell)
+        elif _BUCHUNG_ENDE.match(z):
+            aktuell = None
+        elif aktuell is not None and z:
+            aktuell["zeilen"].append(z)
+    bezug = bis or von
+    aus = []
+    for b in roh:
+        if not b["soll"] or b["betrag"] is None or not b["zeilen"] or not bezug:
+            continue
+        empfaenger = b["zeilen"][0]
+        zweck = re.split(r"EREF:|MREF:|CRED:", "".join(b["zeilen"][1:]))[0].strip()  # Referenzen weglassen
+        if not (_ZU_VERTRAG.search(empfaenger + " " + zweck) or versicherer(empfaenger)):
+            continue
+        jahr = int(bezug[:4]) - (1 if b["monat"] > int(bezug[5:7]) else 0)
+        try:
+            tag = datetime.date(jahr, b["monat"], b["tag"]).isoformat()
+        except ValueError:
+            continue
+        aus.append({"datum": tag, "betrag": b["betrag"], "empfaenger": empfaenger[:80], "zweck": zweck[:200]})
+    if not von and aus:
+        von = min(a["datum"] for a in aus)
+    if not bis and aus:
+        bis = max(a["datum"] for a in aus)
+    return {"zeitraum": {"von": von, "bis": bis}, "abbuchungen": aus}
+
+
 # ---------------------------------------------------------------- Fakten eines Abschnitts
 
 _TEIL_MAP = {
@@ -481,9 +544,57 @@ def _beitrag(text: str) -> tuple[float | None, str | None, str | None]:
     return None, None, None
 
 
+# Auskunft der AXA Lebensversicherung (Scan, zweispaltig): die Beschriftungen („Leistung bei Rückkauf“,
+# „Zwischensumme“, „abzüglich Darlehen“, „Rückvergütung insgesamt“) stehen im Text getrennt von den Beträgen, die
+# untereinander folgen – in dieser Reihenfolge.
+_AUSKUNFT_WERT = re.compile(r"zum\s+" + _DATUM + r"\s+folgender\s+wert", re.IGNORECASE)
+_AUSKUNFT_RUECKKAUF = re.compile(r"r[üu]ckverg[üu]tung insgesamt|leistung bei r[üu]ckkauf", re.IGNORECASE)
+_AUSKUNFT_PROGNOSE = re.compile(r"wertentwicklung von\s+(\d{1,2})(?:,\d+)?\s*%[\s\S]{0,200}?zum\s+" + _DATUM
+                                + r"\s+folgende\s+m[öo]gliche\s+leistung", re.IGNORECASE)
+_BETRAG_ZEILE = re.compile(r"^" + _BETRAG + r"\s*(?:eur|€)$", re.IGNORECASE)
+# Darlehensvertrag zum Unterschreiben: angebotenes, kein bestehendes Policendarlehen
+_DARLEHEN_ANGEBOT = re.compile(r"vereinbaren\s+ein\s+policendarlehen|\(darlehenssumme\)", re.IGNORECASE)
+
+
+def _betraege_danach(text: str, pos: int, vorlauf: int = 40) -> list[float]:
+    """Beträge in eigenen Zeilen („12.345,67 EUR“) nach ``pos`` – bis zur ersten anderen Zeile danach."""
+    aus: list[float] = []
+    for i, zeile in enumerate(text[pos:].split("\n")[1:]):
+        m = _BETRAG_ZEILE.match(zeile.strip())
+        if m and zahl(m.group(1)) is not None:
+            aus.append(zahl(m.group(1)))  # type: ignore[arg-type]
+        elif aus or i >= vorlauf:
+            break
+    return aus
+
+
+def _axa_auskunft(t: str) -> dict[str, Any]:
+    """Rückkaufswert, Policendarlehen, Auszahlung und Prognose aus einer Auskunft der AXA Lebensversicherung."""
+    w: dict[str, Any] = {}
+    m = _AUSKUNFT_WERT.search(t)
+    if m and _AUSKUNFT_RUECKKAUF.search(t):
+        b = _betraege_danach(t, m.end())
+        if b:
+            w["rueckkaufswert"] = b[0]
+            w["stand"] = datum(f"{m.group(1)}.{m.group(2)}.{m.group(3)}")
+            # Rückkauf [Zwischensumme] − Darlehen = Rückvergütung: nur übernehmen, wenn die Rechnung aufgeht
+            if len(b) >= 3 and abs(b[-3] - b[-2] - b[-1]) <= 1.0:
+                w["darlehen"] = b[-2]
+                w["auszahlung"] = b[-1]
+            elif len(b) == 2 and abs(b[0] - b[1]) <= 1.0:
+                w["auszahlung"] = b[1]
+    m = _AUSKUNFT_PROGNOSE.search(t)
+    if m and m.group(1) in ("4", "6"):
+        b = _betraege_danach(t, m.end())
+        if b:
+            w[f"ablauf_prognose_{m.group(1)}"] = b[0]
+            w["ablauf_datum"] = datum(f"{m.group(2)}.{m.group(3)}.{m.group(4)}")
+    return w
+
+
 def _werte(text: str) -> dict[str, Any]:
     t = text
-    w: dict[str, Any] = {}
+    w: dict[str, Any] = _axa_auskunft(t)
 
     def setzen(name: str, wert: float | None) -> None:
         if wert is not None and name not in w:
@@ -514,8 +625,9 @@ def _werte(text: str) -> dict[str, Any]:
         setzen("ablauf_prognose_6", zahl(m.group(1)))
     setzen("todesfall", _betrag_nach(t, r"todesfal+(?:l)?eistung", 20))
     # Policendarlehen: „Beliehene Anteile (Sachdarlehen) … 40,000 Anteile / 8.000,00 EUR“
-    setzen("darlehen", _betrag_nach(t, r"beliehene anteile|policendarlehen|vorauszahlung auf die versicherungsleistung",
-                                    120, True))
+    if not _DARLEHEN_ANGEBOT.search(t):
+        setzen("darlehen", _betrag_nach(t, r"beliehene anteile|policendarlehen|vorauszahlung auf die "
+                                           r"versicherungsleistung", 120, True))
     setzen("beitragssumme", _betrag_nach(t, r"summe der bisher gezahlten beitr[äa]ge", 40))
     m = re.search(r"monatliche mindestrente ab\s+" + _DATUM + r"\s+" + _BETRAG, t, re.IGNORECASE)
     if m:
@@ -788,7 +900,8 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
     beleg: dict[str, Any] = {"art": art, "datum": dok.get("datum"), "versicherer": vers, "vertraege": [],
                              "hinweise": []}
     if art == "bankauszug":
-        # Abbuchungen nennen Versicherer und Nummern, sind aber kein Vertragsdokument
+        # Abbuchungen nennen Versicherer und Nummern, sind aber kein Vertragsdokument – sie zeigen, was abgebucht wird
+        beleg.update(kontoauszug_lesen(roh, titel))
         return beleg
     if art == "angebot":
         beleg["bestand"] = bool(_ANGEBOT_BESTAND.search(text))

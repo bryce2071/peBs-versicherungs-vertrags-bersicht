@@ -68,6 +68,12 @@ def _befund(regel: str, schluessel: str, schwere: str, titel: str, text: str, ti
 
 # ---------------------------------------------------------------- Regeln
 
+def _konto_hinweise(liste: list[dict]) -> str:
+    """Was die Kontoauszüge zu doppelten Verträgen sagen (beide abgebucht / noch offen)."""
+    texte = [v["abbuchung_hinweis"] for v in liste if v.get("abbuchung_hinweis")]
+    return (" " + " ".join(texte)) if texte else ""
+
+
 def _doppelte_kfz(vs: list[dict], heute: str) -> list[dict]:
     aus = []
     nach_objekt: dict[str, list[dict]] = {}
@@ -84,7 +90,8 @@ def _doppelte_kfz(vs: list[dict], heute: str) -> list[dict]:
         aus.append(_befund(
             "doppelt_kfz", objekt, "hoch", f"Zwei Kfz-Verträge für {objekt}",
             f"Für das Kennzeichen {objekt} laufen {len(liste)} Kfz-Verträge: {teile}. Ein Fahrzeug braucht nur eine "
-            "Kfz-Versicherung – häufige Ursache ist ein Fahrzeugwechsel, bei dem der alte Vertrag weiterläuft.",
+            "Kfz-Versicherung – häufige Ursache ist ein Fahrzeugwechsel, bei dem der alte Vertrag weiterläuft."
+            + _konto_hinweise(liste),
             "Beim Versicherer klären, welcher Vertrag zu welchem Fahrzeug gehört. Wird einer überflüssig: vorher die "
             "Schadenfreiheitsklasse auf den bleibenden Vertrag übertragen lassen (die längere zählt).",
             liste, ersparnis=guenstig, quellen=_q("vz_unnoetig"), objekt=objekt))
@@ -106,7 +113,7 @@ def _doppelte_sparten(vs: list[dict], heute: str) -> list[dict]:
         aus.append(_befund(
             "doppelt", s, "mittel", f"{wissen.sparte_name(s)} mehrfach versichert",
             f"{wissen.sparte_name(s)} steckt in {len(liste)} laufenden Verträgen: "
-            + ", ".join(f"{v['name']} (Nr. {v['nummer'] or '–'})" for v in liste) + ".",
+            + ", ".join(f"{v['name']} (Nr. {v['nummer'] or '–'})" for v in liste) + "." + _konto_hinweise(liste),
             "Bedingungen vergleichen; doppelte Deckung zahlt im Schaden nur einmal. Den schwächeren Baustein "
             "zur nächsten Hauptfälligkeit kündigen bzw. abwählen.", liste,
             ersparnis=min((_abdeckung(v).get(s) or 0) for v in liste) or None, quellen=_q("vz_unnoetig")))

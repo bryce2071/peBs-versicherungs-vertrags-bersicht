@@ -1,6 +1,17 @@
 aktualisieren:
 
 daten:
+  fields:
+    teile:
+      example: "vertraege, pruefung.befunde"
+      selector:
+        text:
+          multiple: true
+    felder:
+      example: "name, status, abbuchungen"
+      selector:
+        text:
+          multiple: true
 
 vertrag_speichern:
   fields:

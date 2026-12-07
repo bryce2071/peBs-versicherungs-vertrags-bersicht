@@ -172,7 +172,17 @@
     },
     "daten": {
       "name": "Daten abrufen",
-      "description": "Liefert das komplette Ergebnis (Verträge, Befunde, Steuern, Krypto, Diagramme) – für die Karte und Automationen."
+      "description": "Liefert das Ergebnis (Verträge, Dokumente, Befunde, Steuern, Krypto, Diagramme) – für die Karte und Automationen. Ohne Felder alles, sonst nur die gewählten Teile.",
+      "fields": {
+        "teile": {
+          "name": "Teile",
+          "description": "Nur diese Teile, z. B. vertraege, dokumente, konto oder pruefung.befunde."
+        },
+        "felder": {
+          "name": "Felder",
+          "description": "Bei Listen nur diese Felder je Eintrag, z. B. name, status, abbuchungen."
+        }
+      }
     },
     "vertrag_speichern": {
       "name": "Vertrag korrigieren",

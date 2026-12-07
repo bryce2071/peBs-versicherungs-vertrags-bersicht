@@ -22,13 +22,23 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Ordnern in Synology Drive (über die WebDAV-Integration). Erkannt werden Versicherer, Vertragsnummer, Sparte(n),
   Beitrag und Zahlweise (auch je Baustein, z. B. Wohngebäude/Hausrat/Glas/Haftpflicht), gültig ab, Beginn, Ablauf,
   Hauptfälligkeit, Kündigung, beitragsfrei, Kennzeichen, versicherte Personen, Selbstbeteiligung, Wohnfläche,
-  Rückkaufswerte, Ablaufleistungen, Fonds, Policendarlehen, Bausparguthaben, Renteninformation der DRV.
+  Rückkaufswerte, Ablaufleistungen, Fonds, Policendarlehen, Auszahlung bei Kündigung, Bausparguthaben,
+  Renteninformation der DRV – auch aus gescannten Auskünften der AXA Lebensversicherung, bei denen Beschriftungen und
+  Beträge getrennt stehen. Ein angebotenes (noch nicht unterschriebenes) Policendarlehen zählt nicht als Darlehen.
   Übersichten wie „My AXA Versicherungsübersicht“ werden mit allen Verträgen gelesen; mehrere Verträge in einem
   Scan werden an den Vertragsnummern getrennt, Lesefehler der Texterkennung zusammengelegt.
 - **Dokumente zuordnen:** läuft automatisch über die Vertragsnummer. Ein Dokument ohne lesbare Vertragsdaten wird
   mit dem Vertrag verknüpft, dessen Nummer im Titel bzw. Dateinamen steht („Police 4711000 001.pdf“). Im Tab
-  **Dokumente** lässt sich jedes Dokument von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint,
-  sobald die Auswahl geändert wurde. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.
+  **Dokumente** hat jedes Dokument ein Zeichen: grüner Haken = zugeordnet, nichts offen; rotes Ausrufezeichen =
+  Entscheidung nötig (keinem Vertrag zugeordnet, Vertrag nur aus einem Angebot bekannt oder unklar) – mit Grund.
+  Offene Dokumente stehen oben, ihre Zahl steht rot am Tab. Bei Dateien aus Synology Drive steht der Ordner dabei.
+  Jedes Dokument lässt sich von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint, sobald die
+  Auswahl geändert wurde. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.
+- **Kontoauszüge:** Girokonto-Auszüge (z. B. in Synology Drive) werden nur nach Abbuchungen zu Versicherungen und
+  Vorsorge durchsucht und über die Vertragsnummer im Verwendungszweck den Verträgen zugeordnet. Bei doppelten
+  Verträgen (gleiches Fahrzeug, gleiche Haushalts-Sparte) zeigt das, ob der ältere noch abgebucht wird: Wurde er zu
+  einem Fälligkeitstermin, den die Auszüge abdecken, nicht mehr abgebucht, der neuere aber schon, gilt er als beendet
+  und der Befund „doppelt“ als erledigt. Reichen die Auszüge dafür nicht, steht das im Befund. Eigene Angaben gehen vor.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
@@ -83,7 +93,7 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 
 ## Dienste
 
-`aktualisieren`, `daten` (komplettes Ergebnis als Antwort), `vertrag_speichern` (eigene Angaben: Personen, Status,
+`aktualisieren`, `daten` (Ergebnis als Antwort – ganz oder nur bestimmte Teile und Felder), `vertrag_speichern` (eigene Angaben: Personen, Status,
 Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_anlegen` (z. B. Tagesgeld, Depot,
 Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
 `freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
@@ -92,7 +102,8 @@ vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern un
 ## Datenschutz
 
 Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
-die Dokumenttexte. Das Repository enthält nur erfundene Beispieldaten.
+die Dokumenttexte – von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
+Verwendungszweck ohne Referenzen). Das Repository enthält nur erfundene Beispieldaten.
 
 ## Lizenz
 

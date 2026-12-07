@@ -2,7 +2,7 @@
 
 from conftest import HEUTE
 
-from custom_components.pebs_versicherungen import vertraege
+from custom_components.pebs_versicherungen import pruefung, vertraege
 
 
 def _beleg(i, datum, art, fakten, titel="Dokument", versicherer="AXA"):
@@ -157,3 +157,78 @@ def test_nummer_im_titel_nur_bei_genau_einem_vertrag():
     doks = {d["schluessel"]: d for d in erg["dokumente"]}
     assert doks["paperless:31"]["vertraege"] == []
     assert doks["paperless:32"]["vertraege"] == [vertraege.vertrag_id("nr:4711000001")]
+
+
+def _kfz(i, nummer, beginn, datum, hf="01-01"):
+    return _beleg(i, datum, "police", [{"nummer": nummer, "sparten": ["kfz"], "objekt": "XY-AB 123", "beitrag": 400.0,
+                                        "zahlweise": "jährlich", "beginn": beginn, "hauptfaelligkeit": hf,
+                                        "versicherer": "AXA"}])
+
+
+def _auszug(von, bis, *abbuchungen, konto="1234567"):
+    return {"zeitraum": {"von": von, "bis": bis}, "konto": konto,
+            "abbuchungen": [{"datum": d, "betrag": b, "empfaenger": "AXA Versicherung AG", "zweck": z}
+                            for d, b, z in abbuchungen]}
+
+
+def test_doppelter_vertrag_laut_kontoauszug_beendet():
+    belege = [_kfz(50, "99988877766", "2010-01-01", "2023-11-20"), _kfz(51, "11122233344", "2024-01-01", "2025-11-20")]
+    auszuege = [_auszug("2025-11-30", "2025-12-31"),
+                _auszug("2025-12-31", "2026-01-31", ("2026-01-02", 400.0, "Kfz-Versicherung 111222 33344 BTR. 01/26")),
+                _auszug("2026-01-31", "2026-02-28")]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, auszuege)
+    alt = next(v for v in erg["vertraege"] if v["nummer"] == "99988877766")
+    neu = next(v for v in erg["vertraege"] if v["nummer"] == "11122233344")
+    assert neu["abbuchungen"] == [{"datum": "2026-01-02", "betrag": 400.0}]
+    assert alt["status"] == "beendet" and alt["jahresbeitrag_laufend"] == 0.0 and alt["nachfolger"] == neu["id"]
+    assert "nicht mehr abgebucht" in alt["hinweis_status"] and "01.01.2026" in alt["hinweis_status"]
+    assert erg["konto"]["zugeordnet"] == 1 and erg["konto"]["bis"] == "2026-02-28"
+    # der Befund „Zwei Kfz-Verträge“ ist damit erledigt
+    assert not [b for b in pruefung.pruefen(erg["vertraege"], {}, None, None, {}, HEUTE)["befunde"]
+                if b["regel"] == "doppelt_kfz"]
+
+
+def test_doppelter_vertrag_auszuege_reichen_nicht_oder_beide_abgebucht():
+    belege = [_kfz(50, "99988877766", "2010-01-01", "2023-11-20"), _kfz(51, "11122233344", "2024-01-01", "2025-11-20")]
+    neu_ab = ("2026-01-02", 400.0, "Kfz-Versicherung 11122233344")
+    # nur der Januar: Fälligkeit 01.01. liegt am Rand, ein Jahr später ist nicht abgedeckt → offen
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug("2025-12-31", "2026-01-31", neu_ab)])
+    alt = next(v for v in erg["vertraege"] if v["nummer"] == "99988877766")
+    assert alt["status"] == "aktiv" and "zeigt sich erst" in alt["abbuchung_hinweis"]
+    # beide abgebucht → bleibt doppelt, der Befund nennt es
+    beide = [_auszug("2025-11-30", "2026-02-28", neu_ab, ("2026-01-03", 380.0, "Kfz-Versicherung 99988877766"))]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, beide)
+    alt = next(v for v in erg["vertraege"] if v["nummer"] == "99988877766")
+    assert alt["status"] == "aktiv"
+    befund = next(b for b in pruefung.pruefen(erg["vertraege"], {}, None, None, {}, HEUTE)["befunde"]
+                  if b["regel"] == "doppelt_kfz")
+    assert "werden beide abgebucht" in befund["text"]
+    # eigene Angabe geht vor
+    auszuege = [_auszug("2025-11-30", "2026-02-28", neu_ab)]
+    vid = vertraege.vertrag_id("nr:99988877766")
+    erg = vertraege.zusammenfuehren(belege, {"vertraege": {vid: {"status": "aktiv"}}}, HEUTE, auszuege)
+    assert next(v for v in erg["vertraege"] if v["id"] == vid)["status"] == "aktiv"
+
+
+def test_auszuege_anderer_konten_zaehlen_nicht_und_nur_alter_abgebucht():
+    belege = [_kfz(50, "99988877766", "2010-01-01", "2023-11-20"),
+              _kfz(51, "11122233344", "2024-09-15", "2025-11-20", hf="09-15")]
+    vid_alt = vertraege.vertrag_id("nr:99988877766")
+    # Jahresauszug des Tagesgeldkontos (ohne Abbuchungen) deckt das Girokonto nicht ab → keine Aussage „beendet“
+    tagesgeld = _auszug("2024-12-31", "2025-12-31", konto="7654321")
+    neu_ab = ("2026-01-02", 400.0, "Kfz-Versicherung 11122233344")
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [tagesgeld, _auszug("2025-12-31", "2026-01-31", neu_ab)])
+    assert erg["konto"]["von"] == "2025-12-31"
+    assert next(v for v in erg["vertraege"] if v["id"] == vid_alt)["status"] == "aktiv"
+    # nur der ältere wird abgebucht, der neue ist erst im August fällig → Hinweis im Befund, nichts beendet
+    alt_ab = ("2025-12-10", 420.0, "Kfz-Versicherung 99988877766")
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug("2025-10-31", "2026-02-27", alt_ab)])
+    alt = next(v for v in erg["vertraege"] if v["id"] == vid_alt)
+    assert alt["status"] == "aktiv" and alt["konto_vergleich"]["ergebnis"] == "nur_alt"
+    assert "„Kfz · XY-AB 123 · seit 2010“ noch abgebucht (zuletzt am 10.12.2025)" in alt["abbuchung_hinweis"]
+    assert "Termin (15.09.) liegt außerhalb der Auszüge" in alt["abbuchung_hinweis"]
+    # ist der neue im abgedeckten Zeitraum fällig gewesen und nicht abgebucht worden, fragt der Hinweis nach
+    belege[1] = _kfz(51, "11122233344", "2024-09-15", "2025-11-20", hf="01-01")
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug("2025-10-31", "2026-02-27", alt_ab)])
+    alt = next(v for v in erg["vertraege"] if v["id"] == vid_alt)
+    assert "obwohl er um den 01.01.2026 fällig gewesen wäre" in alt["abbuchung_hinweis"]
