@@ -228,6 +228,27 @@ def nummern(text: str) -> list[tuple[int, str]]:
     return aus
 
 
+# Nummer im Titel bzw. Dateinamen auch ohne „Nr.“ davor: „Police 4711000 001 - 2026-11-08 11-44.pdf“
+_TITEL_NUMMER = re.compile(r"(?<![\d.,-])(\d[\d .]{4,18}\d)(?![\d,]|\.\d)")
+_ZEITSTEMPEL = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d*")
+
+
+def nummern_im_titel(titel: str | None) -> list[str]:
+    """Vergleichbare Nummern (``nummer_norm``) aus einem Titel – nur zum Verknüpfen mit schon bekannten Verträgen.
+
+    Datum und Uhrzeit („2026-11-08 11-44“, „08.11.2026“, „20261108114400“) zählen nicht.
+    """
+    aus: list[str] = []
+    for m in _TITEL_NUMMER.finditer(re.sub(r"_+", " ", str(titel or ""))):
+        roh = m.group(1).strip(" .")
+        n = nummer_norm(roh)
+        if not _plausible_nummer(roh) or DATUM_RE.fullmatch(roh) or _ZEITSTEMPEL.fullmatch(n):
+            continue
+        if n not in aus:
+            aus.append(n)
+    return aus
+
+
 # ---------------------------------------------------------------- Sparten
 
 _SPARTE_MUSTER: list[tuple[str, str]] = [

@@ -424,11 +424,15 @@
     },
     "probelauf": {
       "name": "Probelauf Auslesen",
-      "description": "Liest einen eingefügten Text wie ein Dokument und zeigt, was erkannt wird (zur Fehlersuche).",
+      "description": "Liest ein vorhandenes Dokument (neu aus Paperless bzw. Synology Drive geholt) oder einen eingefügten Text wie ein Dokument und zeigt, was erkannt wird – beim Dokument mit Textauszug und Zuordnung (zur Fehlersuche).",
       "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel (z. B. paperless:453 oder drive:/Pfad/Datei.pdf) oder ein Teil des Titels. Statt Text."
+        },
         "text": {
           "name": "Text",
-          "description": "Text des Dokuments."
+          "description": "Text des Dokuments (statt Dokument)."
         },
         "titel": {
           "name": "Titel",

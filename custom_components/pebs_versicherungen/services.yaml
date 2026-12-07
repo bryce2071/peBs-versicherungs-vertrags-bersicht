@@ -291,8 +291,11 @@ krypto_kauf_speichern:
 
 probelauf:
   fields:
+    dokument:
+      example: "paperless:453"
+      selector:
+        text:
     text:
-      required: true
       selector:
         text:
           multiline: true

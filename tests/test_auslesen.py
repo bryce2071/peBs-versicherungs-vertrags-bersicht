@@ -158,3 +158,12 @@ def test_schadennummer_ist_keine_vertragsnummer():
 def test_hauptfaelligkeit_jeweils():
     f = auslesen.abschnitt_lesen("Kfz-Versicherung\nHauptfälligkeit: jeweils zum 01.01.\nBeitrag 300,00 EUR jährlich")
     assert f["hauptfaelligkeit"] == "01-01"
+
+
+def test_nummern_im_titel():
+    assert auslesen.nummern_im_titel("Police 4711000 001 - 2026-11-08 11-44.pdf") == ["4711000001"]
+    assert auslesen.nummern_im_titel("Police_4711000_003.pdf") == ["4711000003"]
+    assert auslesen.nummern_im_titel("Kfz-Police 98765432109-4") == ["98765432109"]
+    # Datum, Uhrzeit und Zeitstempel sind keine Nummern
+    for titel in ("Brief 2026-12-07 09-36", "Brief vom 08.11.2026", "Scan 20261207093600", "Rechnung 12345"):
+        assert auslesen.nummern_im_titel(titel) == [], titel

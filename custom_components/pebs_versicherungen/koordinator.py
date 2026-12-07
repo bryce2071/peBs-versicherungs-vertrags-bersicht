@@ -12,6 +12,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
@@ -43,6 +44,7 @@ from .const import (
     NAME,
     PAPERLESS_SUCHE,
     PAPERLESS_SUCHE_ALT,
+    PROBE_TEXT_MAX,
     REPO,
     SIGNAL_NEU,
     SPEICHER_VERSION,
@@ -521,11 +523,64 @@ class Uebersicht:
         await self.async_aktualisieren("Krypto-Posten", holen=False)
         return {"posten": len(self.daten["kaeufe"])}
 
-    async def async_probelauf(self, text: str, titel: str) -> dict[str, Any]:
+    async def async_probelauf(self, text: str, titel: str, dokument: str | None = None) -> dict[str, Any]:
+        """Text wie ein Dokument lesen – oder ein vorhandenes Dokument neu holen und zeigen, was erkannt wird."""
         lesen, _ = self._namen()
-        beleg = await self.hass.async_add_executor_job(
-            auslesen.beleg_lesen, {"id": "probe", "titel": titel, "datum": self._heute(), "text": text}, lesen)
-        return {"beleg": beleg, "relevant": auslesen.relevant(beleg, titel, text)}
+        if not dokument:
+            beleg = await self.hass.async_add_executor_job(
+                auslesen.beleg_lesen, {"id": "probe", "titel": titel, "datum": self._heute(), "text": text}, lesen)
+            return {"beleg": beleg, "relevant": auslesen.relevant(beleg, titel, text)}
+
+        treffer = self._belege_suchen(dokument)
+        if not treffer:
+            raise ServiceValidationError(f"Kein Dokument „{dokument}“ gefunden (Schlüssel oder Teil des Titels).")
+        if len(treffer) > 1:
+            return {"treffer": [{"dokument": k, "titel": (b.get("meta") or {}).get("titel"),
+                                 "relevant": bool(b.get("relevant"))} for k, b in treffer[:20]],
+                    "hinweis": "Mehrere Dokumente passen – bitte den Schlüssel angeben."}
+        schluessel, eintrag = treffer[0]
+        meta = eintrag.get("meta") or {}
+        titel = titel or str(meta.get("titel") or "")
+        try:
+            text = await self._text_holen(schluessel)
+        except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+            raise HomeAssistantError(f"Dokument nicht lesbar: {err}") from err
+        dok = {"id": meta.get("id"), "titel": titel, "datum": meta.get("datum") or self._heute(), "text": text,
+               "korrespondent": meta.get("korrespondent")}
+        beleg = await self.hass.async_add_executor_job(auslesen.beleg_lesen, dok, lesen)
+        aktuell = next((d for d in self.ergebnis.get("dokumente") or [] if d.get("schluessel") == schluessel), {})
+        namen = {v["id"]: v.get("name") for v in self.ergebnis.get("vertraege") or []}
+        return {
+            "dokument": schluessel, "titel": titel, "relevant": auslesen.relevant(beleg, titel, text), "beleg": beleg,
+            "zugeordnet": [{"id": i, "name": namen.get(i)} for i in aktuell.get("vertraege") or []],
+            "verknuepft": aktuell.get("verknuepft"),
+            "nummern_im_text": [n for _p, n in auslesen.nummern(auslesen.normalisieren(text))][:10],
+            "nummern_im_titel": auslesen.nummern_im_titel(titel),
+            "zeichen": len(text), "text": text[:PROBE_TEXT_MAX],
+        }
+
+    def _belege_suchen(self, suche: str) -> list[tuple[str, dict[str, Any]]]:
+        """Gespeicherte Belege nach Schlüssel („drive:/…“, „paperless:453“) oder Teil des Titels."""
+        belege = self.daten["belege"]
+        if suche in belege:
+            return [(suche, belege[suche])]
+        s = suche.strip().lower()
+        treffer = [(k, b) for k, b in belege.items() if s and s in str((b.get("meta") or {}).get("titel") or "").lower()]
+        return sorted(treffer, key=lambda kb: (not kb[1].get("relevant"), kb[0]))
+
+    async def _text_holen(self, schluessel: str) -> str:
+        quelle, _, ident = schluessel.partition(":")
+        if quelle == "paperless":
+            zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
+            if not zugang:
+                raise HomeAssistantError("Paperless ist nicht eingerichtet.")
+            return await quellen.paperless_inhalt(self.hass, zugang, int(ident))
+        if quelle == "drive":
+            zugang = quellen.webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV))
+            if not zugang:
+                raise HomeAssistantError("Synology Drive (WebDAV) ist nicht eingerichtet.")
+            return await quellen.webdav_text(self.hass, zugang, ident)
+        raise HomeAssistantError(f"Quelle „{quelle}“ lässt sich nicht neu lesen.")
 
 
 def _leer() -> dict[str, Any]:

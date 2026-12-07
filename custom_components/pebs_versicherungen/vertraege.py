@@ -21,7 +21,7 @@ from collections import Counter
 from typing import Any
 
 from . import wissen
-from .auslesen import _aehnlich, geschwister, jahresbeitrag, nummer_norm
+from .auslesen import _aehnlich, geschwister, jahresbeitrag, nummer_norm, nummern_im_titel
 
 # Felder, die eine Eingabe überschreiben darf
 EINGABE_FELDER = (
@@ -143,6 +143,7 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
         vertraege.append(_manuell(m, heute))
     _uebersicht_abgleichen(vertraege, belege, heute)
     _nachfolger_verknuepfen(vertraege)
+    _ohne_daten_verknuepfen(vertraege, belege, dokumente, zuordnung)
 
     aenderung = eingaben.get("vertraege") or {}
     for v in vertraege:
@@ -158,6 +159,38 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
     vertraege.sort(key=_sortierung)
     return {"vertraege": vertraege, "dokumente": sorted(dokumente.values(), key=lambda d: str(d.get("datum") or ""),
                                                           reverse=True)}
+
+
+def _ohne_daten_verknuepfen(vertraege: list[dict[str, Any]], belege: list[dict[str, Any]],
+                            dokumente: dict[str, dict[str, Any]], zuordnung: dict[str, str]) -> None:
+    """Dokumente, aus denen keine Vertragsdaten lesbar waren (keine Nummer, kein Beitrag, keine Werte), nur verknüpfen.
+
+    Ziel ist der von Hand gewählte Vertrag, sonst der einzige bekannte Vertrag, dessen Nummer im Titel steht
+    („Police 4711000 001 - 2026-11-08.pdf“). Das Dokument erscheint beim Vertrag; Daten daraus fließen nicht ein.
+    """
+    verknuepft = {d["schluessel"] for v in vertraege for d in v["dokumente"]}
+    nach_id = {v["id"]: v for v in vertraege}
+    nach_nummer: dict[str, dict[str, dict[str, Any]]] = {}
+    for v in vertraege:
+        for n in {nummer_norm(x) for x in [v.get("nummer"), *(v.get("nummern") or [])] if x}:
+            nach_nummer.setdefault(n, {})[v["id"]] = v
+    for beleg in belege:
+        dk = dok_schluessel(beleg)
+        if dk in verknuepft or dokumente.get(dk, {}).get("ignoriert"):
+            continue
+        ziel, wie = nach_id.get(zuordnung.get(dk) or ""), "hand"
+        if ziel is None:
+            treffer = {i: v for n in nummern_im_titel(beleg.get("titel")) for i, v in nach_nummer.get(n, {}).items()}
+            if len(treffer) != 1:
+                continue
+            ziel, wie = next(iter(treffer.values())), "titel"
+        ziel["dokumente"].append({"schluessel": dk, "titel": beleg.get("titel"), "datum": beleg.get("datum"),
+                                  "art": beleg.get("art"), "quelle": beleg.get("quelle"), "url": beleg.get("url"),
+                                  "verknuepft": wie})
+        ziel["dokumente"].sort(key=lambda d: str(d.get("datum") or ""))
+        if dk in dokumente:
+            dokumente[dk]["verknuepft"] = wie
+        verknuepft.add(dk)
 
 
 def _namen_eindeutig(vertraege: list[dict[str, Any]]) -> None:

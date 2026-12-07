@@ -424,11 +424,15 @@
     },
     "probelauf": {
       "name": "Parsing test",
-      "description": "Parses a pasted text like a document and shows what is recognised (for troubleshooting).",
+      "description": "Parses an existing document (fetched again from Paperless or Synology Drive) or a pasted text like a document and shows what is recognised – for a document with a text excerpt and its assignment (for troubleshooting).",
       "fields": {
+        "dokument": {
+          "name": "Document",
+          "description": "Key (e.g. paperless:453 or drive:/path/file.pdf) or part of the title. Instead of text."
+        },
         "text": {
           "name": "Text",
-          "description": "Text des Dokuments."
+          "description": "Text of the document (instead of a document)."
         },
         "titel": {
           "name": "Titel",

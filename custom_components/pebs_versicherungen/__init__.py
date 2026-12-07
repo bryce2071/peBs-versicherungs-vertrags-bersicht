@@ -72,7 +72,11 @@ SCHEMA_KAUF = vol.Schema({
     vol.Optional("art", default="kauf"): vol.In(("kauf", "verkauf", "reward", "staking")),
     vol.Optional("referenz"): cv.string, vol.Optional("loeschen"): cv.string,
 })
-SCHEMA_PROBE = vol.Schema({vol.Required("text"): cv.string, vol.Optional("titel", default=""): cv.string})
+SCHEMA_PROBE = vol.All(
+    cv.has_at_least_one_key("text", "dokument"),
+    vol.Schema({vol.Optional("text"): cv.string, vol.Optional("titel", default=""): cv.string,
+                vol.Optional("dokument"): cv.string}),
+)
 
 
 def _uebersicht(hass: HomeAssistant) -> Uebersicht:
@@ -127,7 +131,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return await _uebersicht(hass).async_kauf(d, loeschen)
 
     async def _probelauf(call: ServiceCall) -> ServiceResponse:
-        return await _uebersicht(hass).async_probelauf(call.data["text"], call.data.get("titel") or "")
+        return await _uebersicht(hass).async_probelauf(call.data.get("text") or "", call.data.get("titel") or "",
+                                                       call.data.get("dokument") or None)
 
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)

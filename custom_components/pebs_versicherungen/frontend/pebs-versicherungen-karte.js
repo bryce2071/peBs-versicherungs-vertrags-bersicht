@@ -3,7 +3,7 @@
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
  */
-const VERSION = "1.0.4";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 
@@ -167,6 +167,11 @@ class PebsVersicherungenKarte extends HTMLElement {
     root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { this._tab = b.dataset.tab; this._render(); }));
     root.querySelectorAll("[data-aktion]").forEach((b) => b.addEventListener("click", (ev) => this._aktion(b, ev)));
     root.querySelectorAll("[data-filter]").forEach((s) => s.addEventListener("change", () => { this._filter[s.dataset.filter] = s.value; this._render(); }));
+    // Dokumente: „übernehmen“ nur, solange die Auswahl vom gespeicherten Stand abweicht
+    root.querySelectorAll("select[data-dok]").forEach((s) => s.addEventListener("change", () => {
+      const knopf = s.parentElement.querySelector('[data-aktion="zuordnen"]');
+      if (knopf) knopf.hidden = s.value === (s.dataset.gespeichert || "");
+    }));
     root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
     // Tooltip für Diagramme (Treffer größer als die Marke)
     const tip = root.querySelector(".tooltip");
@@ -214,7 +219,9 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
     if (a === "zuordnen") {
       const sel = this.shadowRoot.querySelector(`select[data-dok="${CSS.escape(el.dataset.dok)}"]`);
-      return this._dienst("dokument_zuordnen", { dokument: el.dataset.dok, vertrag_id: sel?.value || "" });
+      el.disabled = true;
+      if (await this._dienst("dokument_zuordnen", { dokument: el.dataset.dok, vertrag_id: sel?.value || "" })) this._meldung("Übernommen.");
+      return true;
     }
     if (a === "antrag-zuordnen") {
       // Dokumente eines nur aus Angebot/Antrag bekannten Vertrags dem vermuteten Vertrag zuordnen
@@ -810,17 +817,21 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   _tab_dokumente() {
     const d = this._d; const zuordnung = d.eingaben?.zuordnung || {};
-    const optionen = (d.vertraege || []).filter((v) => v.quelle !== "krypto").map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.nummer ? ` (${esc(v.nummer)})` : ""}</option>`).join("");
+    const vertraege = (d.vertraege || []).filter((v) => v.quelle !== "krypto");
+    const option = (v, gewaehlt) => `<option value="${esc(v.id)}" ${v.id === gewaehlt ? "selected" : ""}>${esc(v.name)}${v.nummer ? ` (${esc(v.nummer)})` : ""}</option>`;
     const zeilen = (d.dokumente || []).map((dk) => {
       const namen = (dk.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
       const gewaehlt = zuordnung[dk.schluessel] || "";
+      // Eine Übersicht nennt viele Verträge – einem einzelnen zugeordnet, landeten alle darin; nur ignorieren
+      const auswahl = dk.art === "uebersicht" ? vertraege.filter((v) => v.id === gewaehlt) : vertraege;
+      const nurVerknuepft = dk.verknuepft && namen ? ` <span class="nur-verknuepft">(${dk.verknuepft === "titel" ? "über die Nummer im Namen, " : ""}keine Daten gelesen)</span>` : "";
       return `<div class="dok ${dk.ignoriert ? "ignoriert" : ""}"><div><b>${dk.url ? `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>` : esc(dk.titel)}</b>
-        <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}` : dk.ignoriert ? " · ignoriert" : " · <i>keinem Vertrag zugeordnet</i>"}</div></div>
-        <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${optionen.replace(`value="${esc(gewaehlt)}"`, `value="${esc(gewaehlt)}" selected`)}</select><button class="knopf flach" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}">übernehmen</button></div></div>`;
+        <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : dk.ignoriert ? " · ignoriert" : " · <i>keinem Vertrag zugeordnet</i>"}</div></div>
+        <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}" data-gespeichert="${esc(gewaehlt)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${auswahl.map((v) => option(v, gewaehlt)).join("")}</select><button class="knopf" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}" hidden>übernehmen</button></div></div>`;
     }).join("");
     const q = d.status?.quellen || {};
     const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails" }[k] || k)}</b>: ${esc(v.zustand)}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
-    return `<ul class="klein">${quellen}</ul><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet. Falsch zugeordnet? Hier einem Vertrag zuordnen oder ignorieren.</div><div class="dokumente">${zeilen}</div>`;
+    return `<ul class="klein">${quellen}</ul><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Falsch oder gar nicht zugeordnet? Vertrag oder „ignorieren“ wählen – dann erscheint „übernehmen“. Übersichten lassen sich nur ignorieren.</div><div class="dokumente">${zeilen}</div>`;
   }
 
   // ------------------------------------------------------------------ Tab: Wissen
@@ -932,6 +943,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       .f-datum { min-width: 86px; font-variant-numeric: tabular-nums; } .f-datum small { display: block; }
       .dok { display: flex; justify-content: space-between; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--rand); flex-wrap: wrap; } .dok.ignoriert { opacity: .55; }
       .dok-zuordnen { display: flex; gap: 6px; align-items: center; } .dok-zuordnen select { max-width: 240px; }
+      .nur-verknuepft { color: var(--secondary-text-color); font-style: italic; }
+      [hidden] { display: none !important; }
       details.neu, details.bearbeiten { margin: 10px 0; }
       @media print { .tabs, .knoepfe, details.bearbeiten, form { display: none; } }
     `;

@@ -117,3 +117,43 @@ def test_antrag_mit_vorvertrag_aendert_den_vertrag_nicht():
          "versicherer": "AXA"}])]
     kfz = next(v for v in vertraege.zusammenfuehren(belege, {}, HEUTE)["vertraege"] if v["nummer"] == "11122233344")
     assert kfz["hauptfaelligkeit"] != "08-28" and kfz["beginn"] == "2019-03-20"
+
+
+def test_dokument_ohne_daten_nur_verknuepft():
+    # Police ohne lesbare Nummer/Beitrag/Werte: über die Nummer im Dateinamen bzw. von Hand verknüpfen
+    ohne = [{"sparten": ["kfz"], "versicherer": "AXA"}]
+    belege = _belege() + [
+        _beleg(20, "2026-11-08", "police", ohne, titel="Kfz 111222 33344 - 2026-11-08 11-44.pdf"),
+        _beleg(21, "2026-10-26", "angebot", [{"sparten": ["kfz"]}], titel="Angebot 2026-12-07 09-36"),
+        _beleg(22, "2026-11-08", "police", ohne, titel="Kfz 99988877766 - 2026-11-08 11-42.pdf"),
+        _beleg(23, "2026-11-08", "police", ohne, titel="Kfz 11122233344 Kopie.pdf"),
+    ]
+    vid = vertraege.vertrag_id("nr:11122233344")
+    vorher = vertraege.zusammenfuehren(_belege(), {}, HEUTE)
+    erg = vertraege.zusammenfuehren(belege, {"zuordnung": {"paperless:21": vid, "paperless:23": "ignorieren"}}, HEUTE)
+    doks = {d["schluessel"]: d for d in erg["dokumente"]}
+    assert doks["paperless:20"]["vertraege"] == [vid] and doks["paperless:20"]["verknuepft"] == "titel"
+    assert doks["paperless:21"]["vertraege"] == [vid] and doks["paperless:21"]["verknuepft"] == "hand"
+    # unbekannte Nummer: weder ein neuer Vertrag noch eine Verknüpfung; ignoriert bleibt ignoriert
+    assert doks["paperless:22"]["vertraege"] == [] and len(erg["vertraege"]) == len(vorher["vertraege"])
+    assert doks["paperless:23"]["vertraege"] == [] and doks["paperless:23"]["ignoriert"]
+    kfz = next(v for v in erg["vertraege"] if v["id"] == vid)
+    alt = next(v for v in vorher["vertraege"] if v["id"] == vid)
+    # nur verknüpft: Beitrag, Verlauf und Status bleiben, die Dokumente stehen nach Datum
+    assert (kfz["jahresbeitrag"], kfz["verlauf"], kfz["status"]) == (alt["jahresbeitrag"], alt["verlauf"], alt["status"])
+    assert [d["datum"] for d in kfz["dokumente"]] == sorted(d["datum"] for d in kfz["dokumente"])
+    assert {"paperless:20", "paperless:21"} <= {d["schluessel"] for d in kfz["dokumente"]}
+
+
+def test_nummer_im_titel_nur_bei_genau_einem_vertrag():
+    # „4711000 001“ und „4711000 003“ sind Geschwister: der Titel mit …003 gehört nicht zu …001
+    belege = [
+        _beleg(30, "2026-08-01", "renteninfo", [{"nummer": "4711000 001", "sparten": ["kapitalleben"],
+                                                 "werte": {"rueckkaufswert": 1000.0}}]),
+        _beleg(31, "2026-11-08", "police", [{"sparten": ["kapitalleben"]}], titel="LV 4711000 003 - 2026-11-08.pdf"),
+        _beleg(32, "2026-11-08", "police", [{"sparten": ["kapitalleben"]}], titel="LV 4711000 001 - 2026-11-08.pdf"),
+    ]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE)
+    doks = {d["schluessel"]: d for d in erg["dokumente"]}
+    assert doks["paperless:31"]["vertraege"] == []
+    assert doks["paperless:32"]["vertraege"] == [vertraege.vertrag_id("nr:4711000001")]

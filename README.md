@@ -25,6 +25,10 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Rückkaufswerte, Ablaufleistungen, Fonds, Policendarlehen, Bausparguthaben, Renteninformation der DRV.
   Übersichten wie „My AXA Versicherungsübersicht“ werden mit allen Verträgen gelesen; mehrere Verträge in einem
   Scan werden an den Vertragsnummern getrennt, Lesefehler der Texterkennung zusammengelegt.
+- **Dokumente zuordnen:** läuft automatisch über die Vertragsnummer. Ein Dokument ohne lesbare Vertragsdaten wird
+  mit dem Vertrag verknüpft, dessen Nummer im Titel bzw. Dateinamen steht („Police 4711000 001.pdf“). Im Tab
+  **Dokumente** lässt sich jedes Dokument von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint,
+  sobald die Auswahl geändert wurde. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
@@ -82,7 +86,8 @@ Voraussetzungen je nach Quelle: Integration **Paperless-ngx**, **WebDAV** (z. B.
 `aktualisieren`, `daten` (komplettes Ergebnis als Antwort), `vertrag_speichern` (eigene Angaben: Personen, Status,
 Beitrag, Zahlweise, Hauptfälligkeit, Aufteilung, Notiz, ausblenden), `vertrag_anlegen` (z. B. Tagesgeld, Depot,
 Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_beantworten`,
-`freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (Text testweise auslesen).
+`freistellung_speichern`, `ertrag_speichern`, `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
+vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung).
 
 ## Datenschutz
 
