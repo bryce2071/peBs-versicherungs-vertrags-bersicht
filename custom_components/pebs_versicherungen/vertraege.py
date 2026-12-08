@@ -6,7 +6,9 @@ Texterkennung werden zusammengelegt). Daraus entstehen:
 
 - der aktuelle Stand (Beitrag, Zahlweise, Status, Personen, Werte …) – das jüngste Dokument gewinnt,
 - der Preisverlauf (alle Beiträge mit Datum) und die Änderungen darin,
-- Vorgänger/Nachfolger (z. B. ein Paket wird auf ein neues Produkt mit neuer Nummer umgestellt).
+- Vorgänger/Nachfolger (z. B. ein Paket wird auf ein neues Produkt mit neuer Nummer umgestellt),
+- die Tarife mit versicherten Risiken – je Tarif aus dem jüngsten Dokument, der Originaltext aus dem ausführlichsten
+  (Police/Nachtrag vor Rechnung), dazu Teile, die nur die Übersicht des Versicherers nennt.
 
 Eigene Angaben (``eingaben``) gehen immer vor: Personen zuordnen, Status setzen, Beitrag korrigieren, Verträge von
 Hand anlegen (Tagesgeld, Depot …), Dokumente zuordnen oder ignorieren.
@@ -188,6 +190,7 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
         vertraege.append(_manuell(m, heute))
     _uebersicht_abgleichen(vertraege, belege, heute)
     _nachfolger_verknuepfen(vertraege)
+    _bedingungen_verknuepfen(vertraege, belege)
     _ohne_daten_verknuepfen(vertraege, belege, dokumente, zuordnung)
 
     aenderung = eingaben.get("vertraege") or {}
@@ -531,6 +534,11 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
         status = "aktiv"
     v["status"] = status
 
+    v["tarife"] = _tarife_aus(alle)
+    ueb = [b for b, f in eintraege if f.get("quelle_art") == "uebersicht" and f.get("umfang")]
+    if ueb:
+        v["umfang_stand"] = str(ueb[-1].get("datum") or "")[:10] or None
+
     v["dokumente"] = []
     gesehen = set()
     for b, _f in alle:
@@ -542,6 +550,119 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
                                "quelle": b.get("quelle"), "url": b.get("url")})
     v["zuletzt_gesehen"] = max((str(b.get("datum") or "") for b, _f in alle), default=None)
     return v
+
+
+# Woher der Originaltext eines Tarifs kommt: Police und Nachtrag beschreiben den Schutz am vollständigsten
+_ART_RANG = {"police": 3, "nachtrag": 3, "anpassung": 2, "angebot": 0}
+_TARIF_FELDER = ("name", "sparte", "teil", "versichert", "gefahren", "leistungen", "sb", "grundlagen", "beitrag")
+
+
+def _tarife_aus(alle: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Tarife aus allen Dokumenten des Vertrags: je Tarif die Angaben des jüngsten Dokuments (Lücken aus älteren),
+    „nicht versichert“ aus älteren bleibt stehen, solange es nicht neu versichert ist. Anträge nur ohne anderes."""
+    quellen = [(b, f) for b, f in alle if f.get("tarife")]
+    quellen = [(b, f) for b, f in quellen if b.get("art") != "angebot"] or quellen
+
+    def rang(q: dict[str, Any]) -> tuple[int, str]:
+        return _ART_RANG.get(q.get("art"), 1), str(q.get("datum") or "")
+
+    aus: dict[str, dict[str, Any]] = {}
+    for b, f in sorted(quellen, key=lambda bf: str(bf[0].get("datum") or "")):
+        for t in f["tarife"]:
+            k = str(t.get("schluessel") or t.get("name"))
+            alt = aus.get(k) or {}
+            neu = {x: y for x, y in t.items() if x not in ("abschnitt", "zeichen", "kopf")}
+            for feld in _TARIF_FELDER:
+                if neu.get(feld) in (None, "", [], {}) and alt.get(feld) not in (None, "", [], {}):
+                    neu[feld] = alt[feld]
+            if alt.get("merkmale"):
+                namen = {m[0] for m in neu.get("merkmale") or []}
+                neu["merkmale"] = list(neu.get("merkmale") or []) + [m for m in alt["merkmale"]
+                                                                       if m[0] not in namen and (not m[1] or not namen)]
+            q = {"dokument": dok_schluessel(b), "titel": b.get("titel"), "datum": b.get("datum"), "art": b.get("art")} \
+                if t.get("abschnitt") else None
+            if q and (not alt.get("quelle") or rang(q) >= rang(alt["quelle"])):
+                neu["quelle"] = q
+            elif alt.get("quelle"):
+                neu["quelle"] = alt["quelle"]
+            neu["stand"] = str(b.get("datum") or "")[:10] or None
+            aus[k] = neu
+    return list(aus.values())
+
+
+_TEIL_NAMEN = (("kfz-haftpflicht", "kfz_haftpflicht"), ("teilkasko", "kfz_kasko"), ("vollkasko", "kfz_kasko"),
+               ("kasko", "kfz_kasko"), ("schutzbrief", "kfz_schutzbrief"), ("fahrerschutz", "kfz_fahrerschutz"),
+               ("wohngeb", "wohngebaeude"), ("hausrat", "hausrat"), ("glas", "glas"),
+               ("privathaftpflicht", "haftpflicht"), ("internetschutz", "internet"), ("rechtsschutz", "rechtsschutz"),
+               ("tierhalter", "tierhalter"), ("unfall", "unfall"))
+
+
+def _teil_von(name: str) -> str | None:
+    n = str(name or "").lower()
+    return next((t for k, t in _TEIL_NAMEN if k in n), None)
+
+
+def _tarife_ergaenzen(v: dict[str, Any]) -> None:
+    """Teile, die nur die Übersicht des Versicherers bzw. eigene Angaben nennen, als Tarif ohne Originaltext; Beitrag je
+    Teil; Hinweis, wenn die jüngere Übersicht etwas anderes nennt als das Dokument mit dem Tarif."""
+    tarife = list(v.get("tarife") or [])
+    stand = v.get("umfang_stand")
+    in_uebersicht: set[str] = set()
+    for name in v.get("umfang") or []:
+        teil = _teil_von(name)
+        if not teil:
+            continue
+        in_uebersicht.add(teil)
+        passend = next((t for t in tarife if teil in (t.get("teil"), t.get("schluessel"))), None)
+        if passend is None:
+            tarife.append({"schluessel": teil, "name": name, "teil": teil, "nur_uebersicht": True, "stand": stand})
+        elif teil == "kfz_kasko" and stand and stand > str(passend.get("stand") or "") and not re.search(
+                re.escape(name), " ".join([str(passend.get("name") or "")] + [str(m[0]) for m in
+                                                                              passend.get("merkmale") or []]
+                                          + list(passend.get("leistungen") or [])), re.IGNORECASE):
+            passend["laut_uebersicht"] = {"text": name, "datum": stand}
+    if stand and in_uebersicht:
+        for t in tarife:
+            if not t.get("nur_uebersicht") and _teil_von(t.get("name") or t.get("teil") or "") \
+                    and t.get("teil") not in in_uebersicht and stand > str(t.get("stand") or ""):
+                t["nicht_in_uebersicht"] = stand
+    for k, teil in (v.get("teile") or {}).items():
+        passend = next((t for t in tarife if k in (t.get("teil"), t.get("schluessel"))), None)
+        if passend is None and teil.get("name"):
+            passend = {"schluessel": k, "name": teil["name"], "teil": k, "nur_angabe": True}
+            tarife.append(passend)
+        if passend is not None and teil.get("beitrag") is not None:
+            passend["beitrag_teil"] = {"beitrag": teil["beitrag"], "zahlweise": teil.get("zahlweise")}
+    reihe = list(v.get("sparten") or [])
+    tarife.sort(key=lambda t: reihe.index(t.get("sparte") or t.get("teil")) if (t.get("sparte") or t.get("teil"))
+                in reihe else 50)
+    v["tarife"] = tarife
+
+
+def _bedingungen_verknuepfen(vertraege: list[dict[str, Any]], belege: list[dict[str, Any]]) -> None:
+    """Kfz-Tarif → Kapitel der Bedingungen (AKB) aus einem Dokument, das sie enthält (meist der Antrag): zuerst aus
+    den eigenen Dokumenten des Vertrags, sonst aus einem anderen mit demselben Produkt im Titel der Bedingungen."""
+    quellen = [(dok_schluessel(b), b, b["bedingungen"]) for b in belege if b.get("bedingungen")]
+    if not quellen:
+        return
+    for v in vertraege:
+        eigene = {d.get("schluessel") for d in v.get("dokumente") or []}
+        for t in v.get("tarife") or []:
+            teil = t.get("teil")
+            if not teil or t.get("bedingungen"):
+                continue
+            produkt = re.sub(r"^\S+\s*", "", str(t.get("name") or "")).strip().lower()
+            passend = []
+            for dk, b, bed in quellen:
+                kap = next((k for k in bed.get("kapitel") or [] if k.get("teil") == teil), None)
+                eigen = dk in eigene
+                if kap and (eigen or (produkt and produkt in str(bed.get("titel") or "").lower())):
+                    passend.append((eigen, str(b.get("datum") or ""), dk, b, bed, kap))
+            if passend:
+                eigen, _d, dk, b, bed, kap = max(passend, key=lambda x: (x[0], x[1]))
+                t["bedingungen"] = {"dokument": dk, "titel": b.get("titel"), "datum": b.get("datum"),
+                                    "art": b.get("art"), "kapitel": kap["nr"], "kapitel_titel": kap.get("titel"),
+                                    "werk": bed.get("titel"), "fremd": not eigen}
 
 
 def _jahresbeitrag_aus(f: dict[str, Any]) -> float | None:
@@ -702,7 +823,8 @@ def _manuell(m: dict[str, Any], heute: str) -> dict[str, Any]:
 
 
 def _abgeleitet(v: dict[str, Any], heute: str) -> None:
-    """Kategorie, Art, Name, Kündigungsfrist, nächste Hauptfälligkeit."""
+    """Tarife ergänzen, Kategorie, Art, Name, Kündigungsfrist, nächste Hauptfälligkeit."""
+    _tarife_ergaenzen(v)
     haupt = v["sparten"][0] if v.get("sparten") else "sonstige"
     v["hauptsparte"] = haupt
     v["kategorie"] = wissen.kategorie(haupt)

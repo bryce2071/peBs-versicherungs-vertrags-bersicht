@@ -50,6 +50,23 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
+- **Tarife und versicherte Risiken:** Jeder Vertrag nennt seine Tarife (in der Liste unter dem Namen), aufgeklappt je
+  Tarif: „Was ist versichert?“ in den Worten des Versicherers, versicherte Gefahren, Umfang und Bausteine
+  (versichert / nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils. Erkannt werden
+  Sachversicherungen mit Sparten-Abschnitten (z. B. AXA BOXflex: Abschnitt je Sparte, Beitragsrechnung,
+  Leistungsübersicht), Kfz („Welchen Versicherungsschutz haben Sie gewählt?“ je Versicherungsart) und die
+  Tariftabelle mit Kurzerläuterung der Krankenversicherung, sonst Zeilen „Tarif: …“. Die Angaben stammen aus dem
+  jüngsten Dokument; „nicht versichert“ aus einem älteren bleibt stehen, bis ein Baustein dazukommt. Teile, die nur
+  die Übersicht des Versicherers nennt (z. B. „Schutzbrief“), stehen als Tarif ohne Text dabei; nennt eine jüngere
+  Übersicht etwas anderes (Vollkasko statt Teilkasko) oder einen Teil nicht mehr, steht das beim Tarif.
+  **Originalbeschreibung** klappt den vollständigen Wortlaut aus dem Dokument auf, mit Quelle und Datum: Abschnitt aus
+  Police oder Nachtrag (das ausführlichste Dokument, nicht die Rechnung), die beigefügte Leistungsübersicht, bei Kfz
+  das passende Kapitel der AKB aus einem Dokument, das sie enthält (meist der Antrag – auch eines anderen Vertrags
+  mit denselben Bedingungen), bei Kranken Tarifzeile und Kurzerläuterung. Der Text wird dafür aus Paperless bzw.
+  Drive geholt (Dienst `tarif_text`), eine Viertelstunde im Arbeitsspeicher gehalten und nicht gespeichert.
+- **Springen:** In der Übersicht führt ein Tipp auf einen der wichtigsten offenen Befunde in die Prüfung – der Befund
+  steht bündig oben unter der Kopfleiste von Home Assistant und ist kurz umrandet. Der Sprung zu einem Vertrag landet
+  ebenso unter der Kopfleiste.
 - **Prüfung (Befunde):** zwei Kfz-Verträge für ein Fahrzeug, doppelt versicherte Sparten, verzichtbare Bausteine
   (z. B. Glas), Beitrag über Richtwerten (Stiftung Warentest, Finanztip …), Preissprünge im Vergleich zu
   Anpassungsfaktor, Kfz-Index und Inflation, Sonderkündigungsrecht mit Frist, Ratenzuschlag bei unterjähriger
@@ -140,7 +157,8 @@ Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_be
 `freistellung_speichern` (Auftrag je Bank und Person, `fuer`: `gemeinsam` oder `person.…`), `freistellung_rolle`
 (Person: Ehepaar, eigener Pauschbetrag oder nicht berücksichtigen), `ertrag_speichern` (Kapitalerträge und Steuer laut
 Jahressteuerbescheinigung), `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
-vorhandenes Dokument testweise auslesen – mit Textauszug, erkannten Nummern und Zuordnung), `auftrag` (Rückfrage an
+vorhandenes Dokument testweise auslesen – mit Textauszug ab Zeichen `ab`, erkannten Nummern, Tarifen und Zuordnung),
+`tarif_text` (Originalwortlaut der Tarife eines Vertrags aus den Dokumenten, für die Karte), `auftrag` (Rückfrage an
 Claude stellen, abbrechen, entfernen, Vorschlag übernehmen, daraus angelegte Aufgabe merken). Für die Claude-Aufgabe: `offene_auftraege` (fällige
 Rückfragen mit Befund, Verträgen und früheren Antworten; mit `nur_anzahl` nur die Zahl), `dokument_lesen` (Text eines
 Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und Quellen).
@@ -148,7 +166,9 @@ Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und
 ## Datenschutz
 
 Alles bleibt in Home Assistant (`.storage/pebs_versicherungen.*`). Gespeichert werden die ausgelesenen Fakten, nicht
-die Dokumenttexte – von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
+die Dokumenttexte – zu den Fakten gehören die Tarife mit Namen, versicherten Gefahren, Bausteinen und dem kurzen Satz
+„Was ist versichert?“; den vollständigen Originalwortlaut holt die Karte erst beim Aufklappen aus Paperless bzw. Drive
+und hält ihn nur kurz im Arbeitsspeicher. Von Kontoauszügen nur die Abbuchungen zu Versicherungen und Vorsorge (Datum, Betrag, Empfänger,
 Verwendungszweck ohne Referenzen). Der Finanzguru-Export und die Buchungen aus peBs Kontoauszüge werden nur im
 Arbeitsspeicher ausgewertet und nicht gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen.
 Gespeichert werden nur eigene Angaben (Freistellungsaufträge, Erträge von Hand, Zuordnung der Personen). Für Rückfragen bekommt die Claude-Aufgabe

@@ -191,7 +191,7 @@ _NUMMER_ANKER = re.compile(
     r"\([^()\n]{0,60}?versicherung\s?\)\s*:|"
     r"vnr|ihre nr|(?<![a-zäöü])nr)\.?\s*:?\s*"
     r"(?:[A-Za-zäöüÄÖÜß+/-]{0,40}?\s)?"  # z. B. „Unfallversicherung mit … Beitragsrückzahlung“ vor der Nummer
-    r"\[?((?:\d[\d .]{4,18}\d|[\dX]{6,14}))\b",
+    r"\[?((?:\d[\d .]{4,18}[\dX]|[\dX]{6,14}))\b",  # auch „49286425 3X“ (Prüfbuchstabe nach Leerzeichen)
     re.IGNORECASE,
 )
 
@@ -787,6 +787,11 @@ def abschnitt_lesen(text: str, kopf: str = "", namen: dict[str, str] | None = No
     if re.search(r"versicherungsnehmer:?\s*[^\n]{0,60}(gmbh|\bag\b|kg\b|e\.v\.)", text, re.IGNORECASE) and \
             re.search(r"direktversicherung|altersversorgung|\bbav\b", text, re.IGNORECASE):
         f["arbeitgeber"] = True
+    from . import tarife as _tarife  # noqa: PLC0415 – tarife nutzt dieses Modul
+
+    tf = _tarife.lesen(text)
+    if tf:
+        f["tarife"] = tf
     return f
 
 
@@ -926,11 +931,47 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
             f["nummer"] = aus_titel[0][1] if aus_titel else ""
             f["versicherer"] = vers
             beleg["vertraege"].append(f)
+        _bedingungen(beleg, text)
         return beleg
 
-    # Abschnitte je Nummer (gleiche Nummer = gleicher Vertrag, Text wird zusammengelegt)
-    abschnitte: dict[str, dict[str, Any]] = {}
+    abschnitte_ = abschnitte(text, anker)
+    reihenfolge = list(abschnitte_)
+    for key in reihenfolge:
+        a = abschnitte_[key]
+        f = abschnitt_lesen(a["text"], titel if len(reihenfolge) == 1 else "", namen)
+        f["nummer"] = a["nummer"]
+        f["versicherer"] = versicherer(a["text"], None) or vers
+        produkt = _produkt(a["text"], f.get("sparten"))
+        if produkt:
+            f["produkt"] = produkt
+        beleg["vertraege"].append(f)
+    # Verträge ohne verwertbare Angaben weglassen (z. B. nur in einer Fußzeile erwähnt)
+    beleg["vertraege"] = [f for f in beleg["vertraege"] if _verwertbar(f)] or beleg["vertraege"][:1]
+    _bedingungen(beleg, text)
+    return beleg
+
+
+def _bedingungen(beleg: dict[str, Any], text: str) -> None:
+    """Enthält das Dokument ein Bedingungswerk (z. B. die AKB im Antrag)? Dann dessen Kapitel merken."""
+    from . import tarife as _tarife  # noqa: PLC0415
+
+    bed = _tarife.bedingungen(text)
+    if bed:
+        beleg["bedingungen"] = bed
+
+
+def abschnitte(text: str, anker: list[tuple[int, str]] | None = None) -> dict[str, dict[str, Any]]:
+    """Text (normalisiert) je Vertragsnummer: {Nummer vergleichbar: {"nummer", "text"}} in Reihenfolge.
+
+    Gleiche Nummer = gleicher Vertrag (Text wird zusammengelegt), Lesefehler der Texterkennung werden zur häufigsten
+    Form gelegt, der Text vor der ersten Nummer (Briefkopf, Anschreiben) gehört zur ersten.
+    """
+    anker = nummern(text) if anker is None else anker
+    if not anker:
+        return {}
+    teile: dict[str, dict[str, Any]] = {}
     reihenfolge: list[str] = []
+
     def zeilenanfang(pos: int) -> int:
         return text.rfind("\n", 0, pos) + 1
 
@@ -941,10 +982,10 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
         von = max(0, zeilenanfang(pos) - 120) if idx == 0 else zeilenanfang(pos)
         bis = max(bis, von)
         key = nummer_norm(nr)
-        if key not in abschnitte:
-            abschnitte[key] = {"nummer": nr, "text": ""}
+        if key not in teile:
+            teile[key] = {"nummer": nr, "text": ""}
             reihenfolge.append(key)
-        abschnitte[key]["text"] += "\n" + text[von:bis]
+        teile[key]["text"] += "\n" + text[von:bis]
     # OCR-Varianten derselben Nummer (z. B. 56007654321 / 68007654321) zur häufigsten legen
     haeufig: dict[str, int] = {}
     for _pos, nr in anker:
@@ -952,25 +993,14 @@ def beleg_lesen(dok: dict[str, Any], namen: dict[str, str] | None = None) -> dic
     for key in sorted(reihenfolge, key=lambda k: haeufig.get(k, 0)):
         ziel = next((k for k in sorted(reihenfolge, key=lambda k: -haeufig.get(k, 0))
                      if k != key and haeufig.get(k, 0) >= haeufig.get(key, 0) and _aehnlich(k, key)
-                     and not geschwister(abschnitte[k]["nummer"], abschnitte[key]["nummer"])), None)
-        if ziel and key in abschnitte and ziel in abschnitte:
-            abschnitte[ziel]["text"] += "\n" + abschnitte.pop(key)["text"]
+                     and not geschwister(teile[k]["nummer"], teile[key]["nummer"])), None)
+        if ziel and key in teile and ziel in teile:
+            teile[ziel]["text"] += "\n" + teile.pop(key)["text"]
             reihenfolge.remove(key)
     # Text vor der ersten Nummer (Briefkopf, Anschreiben) → zur ersten Nummer
     if anker[0][0] > 0 and reihenfolge:
-        abschnitte[reihenfolge[0]]["text"] = text[: anker[0][0]] + abschnitte[reihenfolge[0]]["text"]
-    for key in reihenfolge:
-        a = abschnitte[key]
-        f = abschnitt_lesen(a["text"], titel if len(reihenfolge) == 1 else "", namen)
-        f["nummer"] = a["nummer"]
-        f["versicherer"] = versicherer(a["text"], None) or vers
-        produkt = _produkt(a["text"], f.get("sparten"))
-        if produkt:
-            f["produkt"] = produkt
-        beleg["vertraege"].append(f)
-    # Verträge ohne verwertbare Angaben weglassen (z. B. nur in einer Fußzeile erwähnt)
-    beleg["vertraege"] = [f for f in beleg["vertraege"] if _verwertbar(f)] or beleg["vertraege"][:1]
-    return beleg
+        teile[reihenfolge[0]]["text"] = text[: anker[0][0]] + teile[reihenfolge[0]]["text"]
+    return {k: teile[k] for k in reihenfolge}
 
 
 # Ziffern, die die Texterkennung typischerweise verwechselt (5↔6, 6↔8, 3↔8, 0↔8, 1↔7 …)

@@ -7,8 +7,10 @@
  * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite).
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
+ * Verträge: Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
+ * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.9.2";
+const VERSION = "1.10.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -124,6 +126,10 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._neuGezeigt = new Set();
     this._zuLesen = new Set();
     this._gelesenGesendet = new Set();
+    // Originalwortlaut der Tarife: geladene Texte („Vertrag:Nr“) und aufgeklappte Abschnitte
+    this._tarifTexte = {};
+    this._tarifAuf = new Set();
+    this._zielBefund = null;
   }
 
   static getStubConfig() { return {}; }
@@ -176,7 +182,9 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._laedt = true;
     try {
       const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service: "daten", service_data: {}, return_response: true });
-      this._d = r.response || r;
+      const neu = r.response || r;
+      if (neu?.stand !== this._d?.stand) this._tarifTexte = {};  // neue Auswertung: Tarife können sich verschoben haben
+      this._d = neu;
       this._fehler = null;
       await this._linksSignieren();
     } catch (err) {
@@ -361,6 +369,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
       "Jede Antwort von Claude lässt sich <b>kopieren</b>, <b>teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>als Aufgabe</b> in peBs Familienaufgaben anlegen – die Knöpfe stehen unter der Antwort, die Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
+      "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
+      "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
       "<b>Freistellungsaufträge</b> haben einen eigenen Tab: je Ehepaar bzw. Kind der Sparer-Pauschbetrag, die Aufträge je Bank, Zinsen, Dividenden und einbehaltene Kapitalertragsteuer aus dem Finanzguru-Export (ohne Export aus peBs Kontoauszüge) – mit Prüfung, Vorschlag zur Verteilung und dem Weg, zu viel gezahlte Steuer zurückzuholen. Die Zahl am Tab zählt, was zu tun ist.",
     ]);
   }
@@ -371,14 +381,18 @@ class PebsVersicherungenKarte extends HTMLElement {
       uebersicht: [
         "Kacheln für die Beiträge im Jahr (davon Versicherungen), das Sparpotenzial, offene Befunde, das Vorsorge- und Sparvermögen und die nächste Frist.",
         "Darunter die Beiträge je Kategorie und die wichtigsten offenen Befunde.",
+        "Einen Befund antippen: Die Karte springt in den Tab Prüfung, der Befund steht bündig oben unter der Kopfleiste und ist kurz farbig umrandet.",
         "Das Drucker-Symbol oben druckt die Übersicht.",
       ],
       vertraege: [
         "Filter nach Status (laufend, alle …), Person und Kategorie.",
+        "Unter jedem Namen stehen die <b>Tarife</b>. Aufgeklappt ganz oben je Tarif: was versichert ist (Satz aus dem Dokument), „Versichert gegen“ (Gefahren), Umfang und Bausteine (✓ versichert, ✗ nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils.",
+        "<b>Originalbeschreibung</b> antippen: der vollständige Wortlaut aus dem Dokument mit Quelle und Datum (antippen öffnet das Dokument) – bei Sachversicherungen Abschnitt und Leistungsübersicht, bei Kfz der gewählte Schutz und das AKB-Kapitel, bei Kranken die Tarifzeile und Kurzerläuterung. Nennt nur die Übersicht des Versicherers einen Teil (z. B. Schutzbrief), fehlt der Text, bis die Police in Paperless oder Drive liegt.",
         "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
       pruefung: [
+        "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
@@ -449,6 +463,10 @@ class PebsVersicherungenKarte extends HTMLElement {
       el.addEventListener("toggle", () => { if (el.open) this._frageAuf.add(el.dataset.frageAuf); else this._frageAuf.delete(el.dataset.frageAuf); });
       el.querySelector("summary")?.addEventListener("click", () => setTimeout(() => { if (el.open) el.querySelector("textarea")?.focus(); }, 60));
     });
+    root.querySelectorAll("details[data-tarif-text]").forEach((el) => el.addEventListener("toggle", () => {
+      const k = el.dataset.tarifText;
+      if (el.open) { this._tarifAuf.add(k); this._tarifTextLaden(k); } else this._tarifAuf.delete(k);
+    }));
     root.querySelectorAll("textarea, input").forEach((el) => el.addEventListener("blur", () => {
       if (this._spaeter) setTimeout(() => { if (this._spaeter && !this._tipptGerade()) this._render(); }, 200);
     }));
@@ -489,10 +507,11 @@ class PebsVersicherungenKarte extends HTMLElement {
       this._filter.status = "alle";
       this._offen.add(el.dataset.id);
       this._render();
-      const ziel = this.shadowRoot.querySelector(`[data-vertrag="${el.dataset.id}"]`);
-      if (ziel) ziel.scrollIntoView({ behavior: "smooth", block: "start" });
+      const ziel = this.shadowRoot.querySelector(`[data-vertrag="${CSS.escape(el.dataset.id)}"]`);
+      if (ziel) this._scrollZu(ziel);
       return;
     }
+    if (a === "zu-befund") return this._zuBefund(el.dataset.befund);
     if (a === "antwort") {
       const notiz = el.dataset.antwort === "notiz" ? this.shadowRoot.querySelector(`textarea[data-notiz="${el.dataset.befund}"]`)?.value || "" : undefined;
       const daten = { befund_id: el.dataset.befund, antwort: el.dataset.antwort };
@@ -548,6 +567,42 @@ class PebsVersicherungenKarte extends HTMLElement {
       return true;
     }
     return undefined;
+  }
+
+  // ------------------------------------------------------------------ Springen
+
+  /* Befund aus der Übersicht: Tab Prüfung, Befund aufgeklappt, bündig unter der Kopfleiste und kurz hervorgehoben */
+  _zuBefund(id) {
+    this._tab = "pruefung";
+    this._zielBefund = { id, bis: Date.now() + 2600 };
+    this._render();
+    const ziel = [...this.shadowRoot.querySelectorAll("[data-befund-id]")].find((x) => x.dataset.befundId === id);
+    if (!ziel) return;
+    for (let p = ziel.parentElement; p; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
+    this._scrollZu(ziel);
+    setTimeout(() => this.shadowRoot.querySelectorAll(".befund.ziel").forEach((x) => x.classList.remove("ziel")), 2700);
+  }
+
+  _scrollZu(el) {
+    el.style.scrollMarginTop = `${Math.round(this._kopfUnten()) + 6}px`;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /* Unterkante der Kopfleiste von Home Assistant (Titel und Tabs des Dashboards) – darunter beginnt der sichtbare Bereich */
+  _kopfUnten() {
+    let n = this;
+    for (let i = 0; i < 40 && n; i += 1) {
+      const host = n.getRootNode?.()?.host;
+      if (!host) break;
+      if (host.localName === "hui-root") {
+        const r = host.shadowRoot?.querySelector(".header")?.getBoundingClientRect();
+        if (r) return r.height > 0 ? Math.max(0, r.bottom) : 0;
+        break;
+      }
+      n = host;
+    }
+    const v = parseFloat(getComputedStyle(this).getPropertyValue("--header-height"));
+    return Number.isFinite(v) ? v : 56;
   }
 
   // ------------------------------------------------------------------ Rückfragen an Claude
@@ -1151,7 +1206,7 @@ class PebsVersicherungenKarte extends HTMLElement {
   }
 
   _befundKurz(b) {
-    return `<div class="befund kurz">${this._schwere(b.schwere)}<div class="b-text"><b>${esc(b.titel)}</b>${b.ersparnis ? ` <span class="spar">bis ${eur0(b.ersparnis)}/Jahr</span>` : ""}${b.frist ? ` <span class="frist">Frist ${datum(b.frist)}</span>` : ""}</div></div>`;
+    return `<div class="befund kurz sprung" role="button" tabindex="0" data-aktion="zu-befund" data-befund="${esc(b.id)}" title="In der Prüfung öffnen">${this._schwere(b.schwere)}<div class="b-text"><b>${esc(b.titel)}</b>${b.ersparnis ? ` <span class="spar">bis ${eur0(b.ersparnis)}/Jahr</span>` : ""}${b.frist ? ` <span class="frist">Frist ${datum(b.frist)}</span>` : ""}</div><ha-icon class="pfeil" icon="mdi:chevron-right"></ha-icon></div>`;
   }
 
   // ------------------------------------------------------------------ Tab: Verträge
@@ -1181,7 +1236,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const personen = (v.personen_namen || []).join(", ");
     const kopf = `<div class="v-kopf" data-aktion="aufklappen" data-id="${esc(v.id)}">
       <i class="kat" style="background:${this._katFarbe(v.kategorie)}"></i>
-      <div class="v-name"><b>${esc(v.name)}</b><span class="v-unter">${esc(v.versicherer || "")}${v.vermittler ? ` (über ${esc(v.vermittler)})` : ""}${v.nummer ? ` · Nr. ${esc(v.nummer)}` : ""}${personen ? ` · ${esc(personen)}` : ""}</span></div>
+      <div class="v-name"><b>${esc(v.name)}</b><span class="v-unter">${esc(v.versicherer || "")}${v.vermittler ? ` (über ${esc(v.vermittler)})` : ""}${v.nummer ? ` · Nr. ${esc(v.nummer)}` : ""}${personen ? ` · ${esc(personen)}` : ""}</span>${this._tarifZeile(v)}</div>
       <div class="v-rechts">${markiert ? this._schwere(markiert) : ""}${this._chipStatus(v.status)}<span class="v-betrag">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? `${eur(v.beitrag)} <small>${esc(v.zahlweise || "")}</small><br><small>${eur0(v.jahresbeitrag)}/Jahr</small>` : `<small>${v.hauptsparte === "drv" ? "über das Gehalt" : "Beitrag unbekannt"}</small>`}</span></div></div>`;
     return `<div class="vertrag ${offen ? "offen" : ""}" data-vertrag="${esc(v.id)}">${kopf}${offen ? this._vertragDetail(v, befunde) : ""}</div>`;
   }
@@ -1238,10 +1293,104 @@ class PebsVersicherungenKarte extends HTMLElement {
     const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
     const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${this._dateiTitel(dk)} <small>${esc(dk.art || "")}</small>${this._dateiPfad(dk)}</li>`).join("");
     const bef = befunde.map((b) => this._befund(b, true)).join("");
-    return `<div class="v-detail">${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
+    return `<div class="v-detail">${this._tarifeHtml(v)}${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
       ${this._d.rueckfragen ? `<h4>Rückfragen an Claude</h4>${this._auftraegeHtml({ art: "vertrag", id: v.id })}<div class="knoepfe klein">${this._frageDetails({ art: "vertrag", id: v.id }, "Frage zu diesem Vertrag")}</div>` : ""}
       <details class="bearbeiten"><summary><ha-icon icon="mdi:pencil-outline"></ha-icon> Angaben korrigieren</summary>${this._vertragForm(v)}</details></div>`;
+  }
+
+  // ------------------------------------------------------------------ Tarife
+
+  _tarifZeile(v) {
+    const namen = (v.tarife || []).map((t) => t.name).filter(Boolean);
+    if (!namen.length) return "";
+    return `<span class="v-tarife"><ha-icon icon="mdi:file-document-outline"></ha-icon><span>${esc(namen.slice(0, 4).join(" · "))}${namen.length > 4 ? ` · +${namen.length - 4}` : ""}</span></span>`;
+  }
+
+  _tarifeHtml(v) {
+    const tarife = v.tarife || [];
+    if (!tarife.length) {
+      if (v.art !== "versicherung" || v.quelle === "manuell") return "";
+      return `<h4>Tarife und versicherte Risiken</h4><div class="leer klein">In den Dokumenten steht kein Tarif. Liegt der Versicherungsschein in Paperless oder Synology Drive, erscheint er hier nach dem nächsten Aktualisieren.</div>`;
+    }
+    return `<h4>Tarife und versicherte Risiken</h4><div class="tarife">${tarife.map((t, i) => this._tarifHtml(v, t, i)).join("")}</div>`;
+  }
+
+  _tarifHtml(v, t, i) {
+    const bt = t.beitrag_teil;
+    const beitrag = bt ? `${eur(bt.beitrag)} <small>${esc(bt.zahlweise || "")}</small>`
+      : (t.beitrag !== undefined && t.beitrag !== null ? `${eur(t.beitrag)} <small>laut Dokument${t.stand ? ` vom ${datum(t.stand)}` : ""}</small>` : "");
+    const chip = (ja, text, icon) => `<span class="chip ${ja ? "ja" : "nein"}" title="${ja ? "versichert" : "nicht versichert"}"><ha-icon icon="${icon || (ja ? "mdi:check" : "mdi:close")}"></ha-icon>${esc(text)}</span>`;
+    const gefahren = (t.gefahren || []).map((g) => chip(true, g, "mdi:shield-check-outline")).join("");
+    const merk = t.merkmale || [];
+    const bausteine = merk.filter(([n]) => /^Baustein\s/.test(n));
+    const umfang = merk.filter(([n]) => !/^Baustein\s/.test(n));
+    const zeile = (label, inhalt) => (inhalt ? `<div class="t-zeile"><span class="t-label">${label}</span><div class="chips">${inhalt}</div></div>` : "");
+    const herkunft = t.nur_uebersicht ? `<small class="grau">laut Übersicht des Versicherers${t.stand ? ` vom ${datum(t.stand)}` : ""}</small>`
+      : t.nur_angabe ? '<small class="grau">aus deinen Angaben</small>' : "";
+    return `<div class="tarif">
+      <div class="t-kopf"><b>${esc(t.name)}</b>${beitrag ? `<span class="t-beitrag">${beitrag}</span>` : ""}</div>${herkunft}
+      ${t.versichert ? `<p class="t-was">${esc(t.versichert)}</p>` : ""}
+      ${zeile("Versichert gegen", gefahren)}
+      ${zeile("Umfang", umfang.map(([n, ja]) => chip(ja, n)).join(""))}
+      ${zeile("Bausteine", bausteine.map(([n, ja]) => chip(ja, n.replace(/^Baustein\s+/, ""))).join(""))}
+      ${(t.leistungen || []).length ? `<ul class="t-leistungen">${t.leistungen.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+      ${t.sb ? `<div class="klein">Selbstbeteiligung: ${esc(t.sb)}</div>` : ""}
+      ${t.laut_uebersicht ? `<div class="klein warn">Die Übersicht vom ${datum(t.laut_uebersicht.datum)} nennt „${esc(t.laut_uebersicht.text)}“ – das Dokument mit dem Tarif ist älter.</div>` : ""}
+      ${t.nicht_in_uebersicht ? `<div class="klein warn">Nicht mehr in der Übersicht vom ${datum(t.nicht_in_uebersicht)} – vermutlich entfallen.</div>` : ""}
+      ${this._tarifTextDetails(v, t, i)}</div>`;
+  }
+
+  _tarifTextDetails(v, t, i) {
+    if (!t.quelle && !t.bedingungen) {
+      const grund = t.nur_uebersicht || t.nur_angabe
+        ? "Originalbeschreibung: erscheint, sobald die Police oder ein Nachtrag mit diesem Teil in Paperless oder Drive liegt."
+        : "Originalbeschreibung: im Dokument steht kein eigener Abschnitt dazu.";
+      return `<div class="klein grau t-ohne">${grund}</div>`;
+    }
+    const k = `${v.id}:${i}`;
+    const q = t.quelle;
+    const von = q ? ` – ${esc({ police: "Versicherungsschein", nachtrag: "Nachtrag", anpassung: "Beitragsanpassung", beitragsrechnung: "Beitragsrechnung", angebot: "Antrag" }[q.art] || "Dokument")}${q.datum ? ` vom ${datum(q.datum)}` : ""}` : "";
+    const bed = t.bedingungen ? `${q ? " + " : " – "}Bedingungen ${esc(t.bedingungen.kapitel)}` : "";
+    return `<details class="t-text" data-tarif-text="${esc(k)}"${this._tarifAuf.has(k) ? " open" : ""}><summary><ha-icon icon="mdi:text-box-search-outline"></ha-icon> Originalbeschreibung${von}${bed}</summary><div class="t-inhalt">${this._tarifInhalt(k)}</div></details>`;
+  }
+
+  _tarifInhalt(k) {
+    const e = this._tarifTexte[k];
+    if (!e || e.status === "laedt") return '<div class="grau">Wird aus dem Dokument geladen …</div>';
+    if (e.status === "fehler") return '<div class="warn">Konnte nicht geladen werden – später noch einmal aufklappen.</div>';
+    const block = (b) => {
+      if (b.t === "h") return `<h5>${esc(b.x)}</h5>`;
+      if (b.t === "li") return `<div class="t-li">${esc(b.x)}</div>`;
+      if (b.t === "ja") return `<div class="t-ja"><ha-icon icon="mdi:check"></ha-icon><span>${esc(b.x)}</span></div>`;
+      if (b.t === "nein") return `<div class="t-nein"><ha-icon icon="mdi:close"></ha-icon><span>${esc(b.x)} <small>nicht versichert</small></span></div>`;
+      return `<p>${esc(b.x)}</p>`;
+    };
+    const teile = (e.teile || []).map((p) => {
+      const dok = (this._d?.dokumente || []).find((d) => d.schluessel === p.dokument) || { schluessel: p.dokument, titel: p.dok_titel };
+      return `<div class="t-teil"><div class="t-quelle">${esc(p.titel)} · ${this._dateiTitel({ ...dok, titel: dok.titel || p.dok_titel || p.dokument })}${p.dok_datum ? ` vom ${datum(p.dok_datum)}` : ""}${p.fremd ? " <small>(Dokument eines anderen Vertrags mit denselben Bedingungen)</small>" : ""}</div>${(p.bloecke || []).map(block).join("")}</div>`;
+    }).join("");
+    const fehler = (e.fehler || []).map((f) => `<div class="warn klein">${esc(f)}</div>`).join("");
+    return teile || fehler ? teile + fehler : '<div class="grau">Im Dokument war der Abschnitt nicht (mehr) zu finden.</div>';
+  }
+
+  async _tarifTextLaden(k) {
+    const e = this._tarifTexte[k];
+    if (e && e.status !== "fehler") return;
+    const trenner = k.lastIndexOf(":");
+    this._tarifTexte[k] = { status: "laedt" };
+    this._tarifInhaltZeigen(k);
+    const r = await this._dienstAntwort("tarif_text", { vertrag_id: k.slice(0, trenner), tarif: Number(k.slice(trenner + 1)) });
+    const t = r?.tarife?.[0];
+    this._tarifTexte[k] = r ? { status: "da", teile: t?.teile || [], fehler: t?.fehler || [] } : { status: "fehler" };
+    this._tarifInhaltZeigen(k);
+  }
+
+  // nur den aufgeklappten Bereich füllen – die Seite bleibt, wo sie ist
+  _tarifInhaltZeigen(k) {
+    const el = this.shadowRoot.querySelector(`details[data-tarif-text="${CSS.escape(k)}"] .t-inhalt`);
+    if (el) el.innerHTML = this._tarifInhalt(k);
+    el?.querySelectorAll("[data-aktion]").forEach((b) => b.addEventListener("click", (ev) => this._aktion(b, ev)));
   }
 
   _personenAuswahl(gewaehlt) {
@@ -1290,7 +1439,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${!a || a.art === "notiz" ? `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="gewollt">Ist so gewollt</button><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="geaendert">Habe ich geändert</button>` : `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`}
       <details class="notiz"><summary>Notiz</summary><textarea data-notiz="${esc(b.id)}" rows="2">${esc(a?.notiz || "")}</textarea><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="notiz">Notiz speichern</button></details>
       ${this._frageDetails({ art: "befund", id: b.id })}</div>`;
-    return `<div class="befund ${b.offen ? "" : "erledigt"}">
+    const ziel = this._zielBefund?.id === b.id && Date.now() < this._zielBefund.bis;
+    return `<div class="befund ${b.offen ? "" : "erledigt"}${ziel ? " ziel" : ""}" data-befund-id="${esc(b.id)}">
       <div class="b-kopf">${this._schwere(b.schwere)}<b>${esc(b.titel)}</b></div>
       <div class="b-zahlen">${b.ersparnis ? `<span class="spar">Ersparnis bis ${eur0(b.ersparnis)}/Jahr${b.ersparnis_art === "geschaetzt" ? " (geschätzt)" : ""}</span>` : ""}${b.mehrkosten ? `<span class="rauf">+${eur0(b.mehrkosten)}/Jahr</span>` : ""}${b.erstattung ? `<span class="spar">Erstattung möglich: ${eur(b.erstattung)}</span>` : ""}${b.frist ? `<span class="frist">Frist ${datum(b.frist)}${tageBis(b.frist) >= 0 ? ` (in ${tageBis(b.frist)} Tagen)` : " (vorbei)"}</span>` : ""}${b.erstmals ? `<span class="seit">seit ${datum(b.erstmals)}</span>` : ""}</div>
       <p>${esc(b.text)}</p>${b.tipp ? `<p class="tipp"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${esc(b.tipp)}</p>` : ""}
@@ -1824,7 +1974,33 @@ class PebsVersicherungenKarte extends HTMLElement {
       .schwere ha-icon { --mdc-icon-size: 14px; }
       .chip { font-size: 11px; border-radius: 10px; padding: 0 6px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; }
       .st-aktiv { color: ${STATUS_FARBE.gut}; border-color: ${STATUS_FARBE.gut}; } .st-unklar, .st-unbestaetigt { color: ${STATUS_FARBE.mittel}; border-color: ${STATUS_FARBE.mittel}; }
-      .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+      .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; transition: box-shadow .4s; }
+      .befund.sprung { cursor: pointer; } .befund.sprung:hover { background: var(--secondary-background-color, rgba(0,0,0,.04)); }
+      .befund.kurz .pfeil { margin-left: auto; flex: none; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
+      .befund.ziel { box-shadow: 0 0 0 2px var(--akzent); }
+      .v-tarife { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
+      .v-tarife ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .tarife { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+      .tarif { border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; }
+      .t-kopf { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+      .t-beitrag { font-size: 13px; white-space: nowrap; } .grau { color: var(--secondary-text-color); }
+      .t-was { margin: 4px 0; font-size: 13px; }
+      .t-zeile { display: flex; gap: 6px; align-items: baseline; margin: 5px 0; flex-wrap: wrap; }
+      .t-label { font-size: 12px; color: var(--secondary-text-color); min-width: 112px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 200px; }
+      .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 2px 8px 2px 5px; border-radius: 12px; border: 1px solid var(--rand); }
+      .chip ha-icon { --mdc-icon-size: 14px; }
+      .chip.ja { background: rgba(10,172,35,.10); border-color: rgba(10,172,35,.35); }
+      .chip.nein { color: var(--secondary-text-color); background: rgba(138,138,138,.08); }
+      .t-leistungen { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+      .t-ohne { margin-top: 6px; }
+      details.t-text > summary { margin: 8px 0 0; } details.t-text > summary ha-icon { --mdc-icon-size: 15px; vertical-align: -3px; }
+      .t-inhalt { font-size: 13px; line-height: 1.45; max-height: 60vh; overflow: auto; padding: 2px 10px; border-left: 3px solid var(--rand); margin-top: 6px; }
+      .t-inhalt h5 { margin: 10px 0 4px; font-size: 13px; } .t-inhalt p { margin: 4px 0; }
+      .t-quelle { font-size: 12px; color: var(--secondary-text-color); margin: 10px 0 4px; }
+      .t-li { margin: 2px 0 2px 14px; text-indent: -10px; } .t-li::before { content: "– "; }
+      .t-ja, .t-nein { display: flex; gap: 4px; align-items: flex-start; margin: 2px 0; } .t-ja ha-icon, .t-nein ha-icon { --mdc-icon-size: 16px; flex: none; }
+      .t-ja ha-icon { color: ${STATUS_FARBE.gut}; } .t-nein ha-icon { color: ${STATUS_FARBE.info}; }
       .befund.erledigt { opacity: .65; } .befund.kurz { display: flex; gap: 8px; align-items: center; padding: 6px 10px; }
       .b-kopf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .befund p { margin: 6px 0; font-size: 13px; }
       .b-zahlen { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; margin-top: 4px; }

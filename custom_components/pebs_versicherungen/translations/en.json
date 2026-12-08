@@ -503,8 +503,26 @@
           "description": "Text of the document (instead of a document)."
         },
         "titel": {
-          "name": "Titel",
-          "description": "Titel des Dokuments."
+          "name": "Title",
+          "description": "Title of the document."
+        },
+        "ab": {
+          "name": "Text from character",
+          "description": "Show the text excerpt from this character on (for long documents), default 0."
+        }
+      }
+    },
+    "tarif_text": {
+      "name": "Original text of the tariffs",
+      "description": "For the card: original wording of a contract's tariffs from the documents (section of the policy or endorsement, benefits overview, for motor insurance the chapter of the AKB) – fetched on demand, not stored.",
+      "fields": {
+        "vertrag_id": {
+          "name": "Contract",
+          "description": "ID of the contract (v_…)."
+        },
+        "tarif": {
+          "name": "Tariff",
+          "description": "Number of the tariff in the contract's list (from 0); empty = all."
         }
       }
     },

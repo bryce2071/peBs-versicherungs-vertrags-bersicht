@@ -505,6 +505,24 @@
         "titel": {
           "name": "Titel",
           "description": "Titel des Dokuments."
+        },
+        "ab": {
+          "name": "Text ab Zeichen",
+          "description": "Textauszug ab diesem Zeichen zeigen (für lange Dokumente), Standard 0."
+        }
+      }
+    },
+    "tarif_text": {
+      "name": "Originaltext der Tarife",
+      "description": "Für die Karte: Originalwortlaut der Tarife eines Vertrags aus den Dokumenten (Abschnitt aus Police oder Nachtrag, Leistungsübersicht, bei Kfz das Kapitel der AKB) – auf Abruf geholt, nicht gespeichert.",
+      "fields": {
+        "vertrag_id": {
+          "name": "Vertrag",
+          "description": "ID des Vertrags (v_…)."
+        },
+        "tarif": {
+          "name": "Tarif",
+          "description": "Nummer des Tarifs in der Liste des Vertrags (ab 0); leer = alle."
         }
       }
     },

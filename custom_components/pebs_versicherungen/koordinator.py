@@ -30,6 +30,7 @@ from . import (
     pruefung,
     quellen,
     steuern,
+    tarife,
     vertraege,
     wissen,
 )
@@ -64,6 +65,8 @@ from .const import (
     SPEICHER_VERSION,
     STANDARD,
     START_VERZOEGERUNG_S,
+    TEXT_CACHE_MAX,
+    TEXT_CACHE_S,
     VERSION,
 )
 
@@ -116,6 +119,8 @@ class Uebersicht:
         self.kapital_ka: dict[str, Any] | None = None
         # Rückfragen an Claude (beantwortet von der Claude-Aufgabe des peBs Assistenten)
         self.rueckfragen = Rueckfragen(self)
+        # Dokumenttexte für den Originalwortlaut der Tarife – nur im Arbeitsspeicher, kurz
+        self._texte: dict[str, tuple[float, str]] = {}
 
     # ------------------------------------------------------------------ Grundlagen
 
@@ -688,7 +693,7 @@ class Uebersicht:
         await self.async_aktualisieren("Krypto-Posten", holen=False)
         return {"posten": len(self.daten["kaeufe"])}
 
-    async def async_probelauf(self, text: str, titel: str, dokument: str | None = None) -> dict[str, Any]:
+    async def async_probelauf(self, text: str, titel: str, dokument: str | None = None, ab: int = 0) -> dict[str, Any]:
         """Text wie ein Dokument lesen – oder ein vorhandenes Dokument neu holen und zeigen, was erkannt wird."""
         lesen, _ = self._namen()
         if not dokument:
@@ -721,8 +726,52 @@ class Uebersicht:
             "verknuepft": aktuell.get("verknuepft"),
             "nummern_im_text": [n for _p, n in auslesen.nummern(auslesen.normalisieren(text))][:10],
             "nummern_im_titel": auslesen.nummern_im_titel(titel),
-            "zeichen": len(text), "text": text[:PROBE_TEXT_MAX],
+            "zeichen": len(text), "ab": ab, "text": text[ab:ab + PROBE_TEXT_MAX],
         }
+
+    async def async_tarif_text(self, vid: str, nr: int | None = None) -> dict[str, Any]:
+        """Originalwortlaut der Tarife eines Vertrags – auf Abruf aus Paperless bzw. Drive, nicht gespeichert."""
+        v = next((x for x in self.ergebnis.get("vertraege") or [] if x.get("id") == vid), None)
+        if v is None:
+            raise ServiceValidationError(f"Unbekannter Vertrag „{vid}“.")
+        aus = []
+        for i, t in enumerate(v.get("tarife") or []):
+            if nr is not None and i != nr:
+                continue
+            teile: list[dict[str, Any]] = []
+            fehler: list[str] = []
+            for art, q in (("abschnitt", t.get("quelle")), ("bedingungen", t.get("bedingungen"))):
+                if not q or not q.get("dokument"):
+                    continue
+                try:
+                    roh = await self._text_gecacht(q["dokument"])
+                except (HomeAssistantError, quellen.QuellenFehler, TimeoutError, OSError) as err:
+                    fehler.append(f"„{q.get('titel') or q['dokument']}“ ist gerade nicht lesbar ({err}).")
+                    continue
+                if art == "abschnitt":
+                    stuecke = await self.hass.async_add_executor_job(tarife.originaltext, roh, t, v.get("nummer"))
+                else:
+                    stuecke = await self.hass.async_add_executor_job(tarife.bedingungen_text, roh, t.get("teil") or "")
+                for st in stuecke:
+                    st.update({"dokument": q["dokument"], "dok_titel": q.get("titel"), "dok_datum": q.get("datum"),
+                               "dok_art": q.get("art"), "fremd": bool(q.get("fremd"))})
+                teile.extend(stuecke)
+            aus.append({"nr": i, "name": t.get("name"), "teile": teile, "fehler": fehler})
+        return {"ok": True, "vertrag_id": vid, "tarife": aus}
+
+    async def _text_gecacht(self, schluessel: str) -> str:
+        jetzt = dt_util.utcnow().timestamp()
+        for k in [k for k, (zeit, _t) in self._texte.items() if jetzt - zeit > TEXT_CACHE_S]:
+            self._texte.pop(k, None)
+        if schluessel in self._texte:
+            return self._texte[schluessel][1]
+        if schluessel not in (self.daten.get("belege") or {}):
+            raise HomeAssistantError("Dokument nicht mehr bekannt")
+        text = await self.async_text_holen(schluessel)
+        while len(self._texte) >= TEXT_CACHE_MAX:
+            self._texte.pop(min(self._texte, key=lambda k: self._texte[k][0]))
+        self._texte[schluessel] = (jetzt, text)
+        return text
 
     def _belege_suchen(self, suche: str) -> list[tuple[str, dict[str, Any]]]:
         """Gespeicherte Belege nach Schlüssel („drive:/…“, „paperless:453“) oder Teil des Titels."""

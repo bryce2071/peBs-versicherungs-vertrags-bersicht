@@ -345,6 +345,28 @@ probelauf:
     titel:
       selector:
         text:
+    ab:
+      example: 20000
+      selector:
+        number:
+          min: 0
+          max: 10000000
+          mode: box
+
+tarif_text:
+  fields:
+    vertrag_id:
+      required: true
+      example: "v_0123456789"
+      selector:
+        text:
+    tarif:
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 50
+          mode: box
 
 auftrag:
   fields:

@@ -40,6 +40,7 @@ from .const import (
     DIENST_OFFENE_AUFTRAEGE,
     DIENST_PROBELAUF,
     DIENST_ROLLE,
+    DIENST_TARIF_TEXT,
     DIENST_VERTRAG,
     DIENST_VERTRAG_ANLEGEN,
     DIENST_VERTRAG_LOESCHEN,
@@ -114,8 +115,11 @@ SCHEMA_DOKUMENT_LESEN = vol.Schema({vol.Required("dokument"): cv.string})
 SCHEMA_PROBE = vol.All(
     cv.has_at_least_one_key("text", "dokument"),
     vol.Schema({vol.Optional("text"): cv.string, vol.Optional("titel", default=""): cv.string,
-                vol.Optional("dokument"): cv.string}),
+                vol.Optional("dokument"): cv.string, vol.Optional("ab", default=0): vol.All(vol.Coerce(int),
+                                                                                             vol.Range(min=0))}),
 )
+SCHEMA_TARIF_TEXT = vol.Schema({vol.Required("vertrag_id"): cv.string,
+                                vol.Optional("tarif"): vol.All(vol.Coerce(int), vol.Range(min=0))})
 
 
 def _auswahl(erg: dict[str, Any], teile: list[str] | None, felder: list[str] | None) -> dict[str, Any]:
@@ -196,7 +200,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def _probelauf(call: ServiceCall) -> ServiceResponse:
         return await _uebersicht(hass).async_probelauf(call.data.get("text") or "", call.data.get("titel") or "",
-                                                       call.data.get("dokument") or None)
+                                                       call.data.get("dokument") or None, call.data.get("ab") or 0)
+
+    async def _tarif_text(call: ServiceCall) -> ServiceResponse:
+        return await _uebersicht(hass).async_tarif_text(call.data["vertrag_id"], call.data.get("tarif"))
 
     async def _auftrag(call: ServiceCall) -> ServiceResponse:
         return await _uebersicht(hass).rueckfragen.async_auftrag(dict(call.data))
@@ -230,6 +237,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_OFFENE_AUFTRAEGE, _offene_auftraege, SCHEMA_OFFENE_AUFTRAEGE, SupportsResponse.ONLY)
     anmelden(DIENST_AUFTRAG_SPEICHERN, _auftrag_speichern, SCHEMA_AUFTRAG_SPEICHERN, optional)
     anmelden(DIENST_DOKUMENT_LESEN, _dokument_lesen, SCHEMA_DOKUMENT_LESEN, SupportsResponse.ONLY)
+    anmelden(DIENST_TARIF_TEXT, _tarif_text, SCHEMA_TARIF_TEXT, SupportsResponse.ONLY)
     # Dateien aus Synology Drive per Link öffnen
     hass.http.register_view(DateiAnsicht())
     return True
