@@ -10,7 +10,7 @@
  * Verträge: Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.10.0";
+const VERSION = "1.10.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -388,6 +388,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Filter nach Status (laufend, alle …), Person und Kategorie.",
         "Unter jedem Namen stehen die <b>Tarife</b>. Aufgeklappt ganz oben je Tarif: was versichert ist (Satz aus dem Dokument), „Versichert gegen“ (Gefahren), Umfang und Bausteine (✓ versichert, ✗ nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils.",
         "<b>Originalbeschreibung</b> antippen: der vollständige Wortlaut aus dem Dokument mit Quelle und Datum (antippen öffnet das Dokument) – bei Sachversicherungen Abschnitt und Leistungsübersicht, bei Kfz der gewählte Schutz und das AKB-Kapitel, bei Kranken die Tarifzeile und Kurzerläuterung. Nennt nur die Übersicht des Versicherers einen Teil (z. B. Schutzbrief), fehlt der Text, bis die Police in Paperless oder Drive liegt.",
+        "In der Leistungsübersicht steht je Zeile die Leistung mit ihrer Grenze rechts (z. B. „bis 10.000 EUR“) oder ✓ für versichert. Bei Kfz nennt der Versicherungsschein nur Leistung und Selbstbeteiligung – die AKB liegen ihm nicht bei; enthält ein Dokument die AKB in lesbarer (einspaltiger) Form, kommt das passende Kapitel dazu.",
         "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
@@ -1364,6 +1365,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (b.t === "li") return `<div class="t-li">${esc(b.x)}</div>`;
       if (b.t === "ja") return `<div class="t-ja"><ha-icon icon="mdi:check"></ha-icon><span>${esc(b.x)}</span></div>`;
       if (b.t === "nein") return `<div class="t-nein"><ha-icon icon="mdi:close"></ha-icon><span>${esc(b.x)} <small>nicht versichert</small></span></div>`;
+      if (b.t === "wert") return `<div class="t-wert"><span>${esc(b.x)}</span><span class="w">${esc(b.w)}</span></div>`;
       return `<p>${esc(b.x)}</p>`;
     };
     const teile = (e.teile || []).map((p) => {
@@ -2001,6 +2003,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       .t-li { margin: 2px 0 2px 14px; text-indent: -10px; } .t-li::before { content: "– "; }
       .t-ja, .t-nein { display: flex; gap: 4px; align-items: flex-start; margin: 2px 0; } .t-ja ha-icon, .t-nein ha-icon { --mdc-icon-size: 16px; flex: none; }
       .t-ja ha-icon { color: ${STATUS_FARBE.gut}; } .t-nein ha-icon { color: ${STATUS_FARBE.info}; }
+      .t-wert { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 2px 0 2px 20px; }
+      .t-wert .w { flex: none; max-width: 45%; text-align: right; font-weight: 500; }
       .befund.erledigt { opacity: .65; } .befund.kurz { display: flex; gap: 8px; align-items: center; padding: 6px 10px; }
       .b-kopf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .befund p { margin: 6px 0; font-size: 13px; }
       .b-zahlen { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; margin-top: 4px; }

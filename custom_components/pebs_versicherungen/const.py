@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -17,7 +17,7 @@ DATEI_URL = "/api/pebs_versicherungen/datei"
 SIGNAL_NEU = f"{DOMAIN}_neu"
 SPEICHER_VERSION = 1
 # Ändert sich das Auslesen, werden alle Dokumente neu gelesen
-LESER_VERSION = 6  # 6: Tarife, Bedingungen im Dokument, Nummern wie „12345678 9X“
+LESER_VERSION = 7  # 6: Tarife, Bedingungen, Nummern wie „12345678 9X“; 7: Tarife genauer
 START_VERZOEGERUNG_S = 90
 PROBE_TEXT_MAX = 8000  # so viele Zeichen Text zeigt der Probelauf eines vorhandenen Dokuments
 TEXT_CACHE_S = 900  # Dokumenttexte für den Originalwortlaut der Tarife so lange im Arbeitsspeicher halten

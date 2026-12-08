@@ -169,7 +169,10 @@ Ergänzende Pflegeversicherung (Pflege-Bahr). Das monatliche Pflegegeld wird bei
 ausgezahlt, bei Grad 4 zu 80%.
 VN123
 Muster Krankenversicherung AG Musterallee 1, Postanschrift: 12345 Musterstadt
-mfort, Vertragsgrundlage 3, 4
+Vorsitzender des Aufsichtsrats: Max Muster; Vorstand: Erika Beispiel
+Dr. Lena Probe, Tom Test, Anna Muster
+Bankverbindung: Musterbank, IBAN DE00 0000 0000 0000 0000 00, BIC MUSTDEFFXXX
+hfort, Vertragsgrundlage 3, 4
 Zahnzusatzversicherung für gesetzlich Versicherte
 (Probe)
 """
@@ -215,11 +218,72 @@ def test_sach_originaltext():
     lue = teile[1]["bloecke"]
     texte = [b["x"] for b in lue]
     assert texte[0] == "Leistungsübersicht Wohngebäudeversicherung"
-    assert "Mut- und böswillige Beschädigung bis 8.000 EUR" in texte and "Bruch von Scheiben bis 1.000 EUR" not in texte
+    assert {"t": "wert", "x": "Mut- und böswillige Beschädigung", "w": "bis 8.000 EUR"} in lue
+    assert not any(b["x"] == "Bruch von Scheiben" for b in lue)
     glas = tarife.originaltext(SACH, _tarif(tarife.lesen(SACH), "glas"))
     assert [x["titel"] for x in glas] == ["Abschnitt im Dokument", "Leistungsübersicht"]
-    assert any(b["x"] == "Bruch von Scheiben bis 1.000 EUR" for b in glas[1]["bloecke"])
+    assert {"t": "wert", "x": "Bruch von Scheiben", "w": "bis 1.000 EUR"} in glas[1]["bloecke"]
     assert not any("Anzeigepflichten" in b["x"] for b in glas[1]["bloecke"])
+
+
+def test_tabelle_der_leistungsuebersicht():
+    """Werte der zweiten Spalte stehen beim Lesen oft zwischen den umbrochenen Zeilen der ersten."""
+    zeilen = ["wenn es brennt ... und Sie die Gefahr \"Feuer\" versichert haben", "Brand versichert",
+              "Ladestationen am Gebäude be-", "versichert", "festigt",
+              "Rohre außerhalb des", "bis 10.000 EUR", "Gebäudes auf dem Grundstück",
+              "bis 150 EUR am Tag,", "Hotelkosten für Haustiere", "max. 150 Tage",
+              "Leerstand des sonst bewohnten", "bis 6 Monate", "Hauses",
+              "Schäden durch Nagetiere bis 500 EUR", "Baustein Komfort", "Was ist versichert?",
+              "höhere Entschädigungsgrenzen", "Graffiti bis 8.000 EUR"]
+    b = tarife.bloecke(zeilen, tabelle=True)
+    assert b == [
+        {"t": "h", "x": "wenn es brennt ... und Sie die Gefahr \"Feuer\" versichert haben"},
+        {"t": "ja", "x": "Brand"},
+        {"t": "ja", "x": "Ladestationen am Gebäude befestigt"},
+        {"t": "wert", "x": "Rohre außerhalb des Gebäudes auf dem Grundstück", "w": "bis 10.000 EUR"},
+        {"t": "wert", "x": "Hotelkosten für Haustiere", "w": "bis 150 EUR am Tag, max. 150 Tage"},
+        {"t": "wert", "x": "Leerstand des sonst bewohnten Hauses", "w": "bis 6 Monate"},
+        {"t": "wert", "x": "Schäden durch Nagetiere", "w": "bis 500 EUR"},
+        {"t": "h", "x": "Baustein Komfort"}, {"t": "h", "x": "Was ist versichert?"},
+        {"t": "h", "x": "höhere Entschädigungsgrenzen"},
+        {"t": "wert", "x": "Graffiti", "w": "bis 8.000 EUR"}]
+    # Fließtext: Zeile endet mit „des“ → geht weiter, „100%“ mit kleinem Anschluss ebenso
+    p = tarife.bloecke(["Es gilt, wenn die Angaben zur Ausstattung des", "Gebäudes stimmen.",
+                        "Das Pflegegeld wird zu 100%", "ausgezahlt."])
+    assert [x["x"] for x in p] == ["Es gilt, wenn die Angaben zur Ausstattung des Gebäudes stimmen.",
+                                   "Das Pflegegeld wird zu 100% ausgezahlt."]
+
+
+def test_beitragsrechnung_mit_weiteren_angaben():
+    text = """Beitragsrechnung
+Wohngebäudeversicherung
+Versicherungsort: 12345 Musterstadt, Beispielweg 1
+Wohngebäude KOMPAKTflex
+Baustein Premium
+Versicherte Gefahren:
+Feuer, Leitungswasser und Sturm/Hagel
+Gleitender Neuwertfaktor: 12,34
+Erläuterung zu Ihrem Beitrag: Durch Anpassung ändert sich der Beitrag um 1,23 EUR.
+Die Versicherungsteuer in Höhe von 19% wird erhoben.
+Hausratversicherung
+Hausrat KOMPAKTflex
+AB12345678CD/3/6/
+Beitragsrechnung
+Baustein Fahrrad
+Die Versicherungsteuer in Höhe von 19% wird erhoben.
+Muster Versicherung AG
+Versicherungsschein
+Versicherungs-Nr.: 12345678901
+vom 01.03.2026, Seite 2
+Internetschutz
+Internetschutz
+Die Versicherungsteuer in Höhe von 19% wird erhoben.
+"""
+    t = {x["schluessel"]: x for x in tarife.lesen(text)}
+    assert t["wohngebaeude"]["gefahren"] == ["Feuer", "Leitungswasser", "Sturm/Hagel"]
+    assert t["hausrat"]["name"] == "Hausrat KOMPAKTflex" and t["hausrat"]["merkmale"] == [["Baustein Fahrrad", True]]
+    assert t["internet"]["name"] == "Internetschutz" and "merkmale" not in t["internet"]
+    assert "Versicherungsschein" not in tarife.zeilen(text)
 
 
 def test_kfz_tarife_und_text():
@@ -263,7 +327,7 @@ def test_kranken_tarife():
     assert pf["leistungen"] == ["Tagegeld/Pflegegeld/Summe: 300,00 EUR"] and pf["beitrag"] == 22.0
     assert pf["versichert"].startswith("Ergänzende Pflegeversicherung (Pflege-Bahr). Das monatliche Pflegegeld")
     assert "VN123" not in pf["versichert"] and "Musterallee" not in pf["versichert"]
-    # angeschnittener Name der Texterkennung („…mfort“) passt trotzdem
+    # angeschnittener und verlesener Name der Texterkennung („…hfort“ statt „…mfort“) passt trotzdem
     assert za["schluessel"] == "zahnzusatz" and za["versichert"] == "Zahnzusatzversicherung für gesetzlich Versicherte"
     teile = tarife.originaltext(KRANKEN, za)
     assert [x["titel"] for x in teile] == ["Tarifübersicht", "Kurzerläuterung"]
@@ -273,7 +337,8 @@ def test_kranken_tarife():
 
 
 def test_tarif_zeile_allgemein():
-    text = "Leistungsübersicht\nIhre Unfallversicherung\nNr.: 75123456789\nVersicherte Person: Lena Muster\nTarif: XYZ1\n"
+    text = ("Leistungsübersicht\nIhre Unfallversicherung\nNr.: 75123456789\nVersicherte Person: Lena Muster\n"
+            "Tarif: XYZ1, Beginn: 01.01.2020\n")
     t = tarife.lesen(text)
     assert [(x["name"], x["schluessel"]) for x in t] == [("XYZ1", "name:xyz1")]
     teile = tarife.originaltext(text, t[0])
@@ -304,6 +369,17 @@ def test_tarife_im_beleg_und_vertrag():
     assert wg["gefahren"][0] == "Feuer (Brand, Blitzschlag, Explosion)"
     assert t["internet"]["nur_uebersicht"] and t["internet"]["name"] == "Internetschutz"
     assert [x["schluessel"] for x in v["tarife"]][:2] == ["wohngebaeude", "glas"]
+
+
+def test_bedingungen_fuer_tarif_aus_der_uebersicht():
+    antrag = auslesen.beleg_lesen({"id": 2, "titel": "Antrag", "datum": "2025-12-01", "text": AKB})
+    ueb = {"quelle": "paperless", "id": 3, "titel": "Übersicht", "datum": "2026-07-01", "art": "uebersicht",
+           "versicherer": "Muster", "vertraege": [{"nummer": "99887766554", "quelle_art": "uebersicht",
+                                                  "umfang": ["Kfz-Haftpflichtversicherung", "Schutzbrief"]}]}
+    v = vertraege.zusammenfuehren([{**antrag, "quelle": "paperless", "id": 2, "titel": "Antrag"}, ueb],
+                                  heute=HEUTE)["vertraege"][0]
+    t = {x["schluessel"]: x for x in v["tarife"]}
+    assert t["kfz_schutzbrief"]["nur_uebersicht"] and t["kfz_schutzbrief"]["bedingungen"]["kapitel"] == "A.3"
 
 
 def test_bedingungen_verknuepfen():

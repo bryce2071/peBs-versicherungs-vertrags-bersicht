@@ -190,7 +190,6 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
         vertraege.append(_manuell(m, heute))
     _uebersicht_abgleichen(vertraege, belege, heute)
     _nachfolger_verknuepfen(vertraege)
-    _bedingungen_verknuepfen(vertraege, belege)
     _ohne_daten_verknuepfen(vertraege, belege, dokumente, zuordnung)
 
     aenderung = eingaben.get("vertraege") or {}
@@ -200,11 +199,12 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
     # Abbuchungen laut Kontoauszug – auch, ob von doppelten Verträgen der ältere noch abgebucht wird
     kontostand = konto.zuordnen(vertraege, auszuege or [])
     for v in vertraege:
-        _abgeleitet(v, heute)
+        _abgeleitet(v, heute)  # ergänzt auch Tarife, die nur die Übersicht nennt
         for d in v["dokumente"]:
             if d["schluessel"] in dokumente:
                 dokumente[d["schluessel"]]["vertraege"].append(v["id"])
 
+    _bedingungen_verknuepfen(vertraege, belege)
     _namen_eindeutig(vertraege)
     konto.hinweise(vertraege)
     _unbestaetigte_zuordnen(vertraege)
