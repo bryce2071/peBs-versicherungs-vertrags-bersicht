@@ -657,8 +657,9 @@ def _vorschlag(i: dict[str, Any], j: int) -> None:
 
     Nötig ist je Bank, was dort zu erwarten ist, plus 25 % Puffer (auf 50 € aufgerundet, mindestens 50 €, sobald es
     Erträge oder einbehaltene Steuer gibt). Bestehende Aufträge bleiben, solange der Pauschbetrag reicht; gesenkt wird
-    nur, was sonst darüber ginge – zuerst Aufträge ohne Erträge, dann die mit dem größten Überschuss, jeweils ganz auf
-    das Nötige. Der Rest kommt als Reserve zu der Bank, bei der ohnehin ein Auftrag geändert werden muss (die mit den
+    nur, was sonst darüber ginge – Aufträge ohne Erträge und Verträge ganz, dann der größte Überschuss nur so weit wie
+    nötig, Aufträge für Verträge mit unbekannten Zinsen zuletzt. Der Rest kommt als Reserve zu der Bank, bei der
+    ohnehin ein Auftrag geändert werden muss (die mit den
     meisten Erträgen); muss nirgends etwas geändert werden, bleibt er frei. Liegt bei einer Bank
     vermutlich schon ein Auftrag, der hier fehlt (Erträge ohne Steuerabzug, nichts eingetragen), bleibt der Rest offen,
     bis er eingetragen ist – sonst könnte die Summe über den Pauschbetrag gehen. Reicht er nicht, anteilig.
@@ -682,16 +683,24 @@ def _vorschlag(i: dict[str, Any], j: int) -> None:
         vorschlag[groesste] += g - sum(vorschlag.values())
     else:
         zuviel = sum(vorschlag.values()) - g
-        for t in sorted(ts, key=lambda t: (bedarf[t["bank"]] > 0, bool(t["vertraege"]),
-                                           -(vorschlag[t["bank"]] - bedarf[t["bank"]]))):
+
+        def stufe(t: dict[str, Any]) -> int:
+            # 0: ohne Erträge und ohne Verträge – ganz auflösen; 1: Überschuss – nur so weit wie nötig;
+            # 2: Verträge mit unbekannten Zinsen (z. B. Bausparen) – zuletzt
+            if not bedarf[t["bank"]]:
+                return 2 if t["vertraege"] else 0
+            return 1
+
+        for t in sorted(ts, key=lambda t: (stufe(t), -(vorschlag[t["bank"]] - bedarf[t["bank"]]))):
             if zuviel <= 0:
                 break
             k = t["bank"]
             # senken geht nur bis zu dem Betrag, der im Jahr schon genutzt wurde
             unten = max(bedarf[k], int(math.ceil(min(t["brutto"].get(j, 0.0), t["auftrag"]))))
-            if vorschlag[k] > unten:
-                zuviel -= vorschlag[k] - unten
-                vorschlag[k] = unten
+            neu = unten if stufe(t) == 0 else max(unten, vorschlag[k] - zuviel)
+            if vorschlag[k] > neu:
+                zuviel -= vorschlag[k] - neu
+                vorschlag[k] = neu
         rest = g - sum(vorschlag.values())
         # Reserve nur dorthin, wo der Auftrag ohnehin geändert wird (neu, erhöhen oder senken)
         kandidaten = [t for t in ts if abs(vorschlag[t["bank"]] - t["auftrag"]) >= 0.5 and t["bank"] not in nachsehen]

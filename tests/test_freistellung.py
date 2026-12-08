@@ -214,6 +214,17 @@ def test_vorschlag_erst_nachsehen_und_vertrag_unbekannt():
     assert "Online-Banking" in paar["schritte"][0]["text"] and "so lassen" in paar["schritte"][2]["text"]
     assert paar["plan_text"].startswith("Erst bei Musterbank nachsehen") and "1.100 € von 2.000 €" in paar["plan_text"]
     assert fs.kontext(erg)["inhaber"][0]["so_verteilen"][0].startswith("Musterbank: Nachsehen")
+    # zusammen zu viel: der größte Überschuss wird nur so weit wie nötig gesenkt, der Bauspar-Auftrag bleibt
+    erg = _auswerten(eintraege={"muster_bausparkasse": {"bank": "Muster Bausparkasse", "betrag": 400.0,
+                                                        "fuer": "gemeinsam"},
+                                "musterbank": {"bank": "Musterbank", "betrag": 2000.0, "fuer": "gemeinsam"}},
+                     vertraege=vertraege)
+    paar, muster = _topf(erg, "paar", "musterbank")
+    _, bauspar = _topf(erg, "paar", "muster")
+    _, beispiel = _topf(erg, "paar", "beispielbank")
+    assert (muster["vorschlag"], bauspar["vorschlag"], beispiel["vorschlag"]) == (1550, 400, 50)
+    assert muster["aktion"] == "senken auf 1.550 €" and paar["vorschlag_summe"] == 2000
+    assert [s["art"] for s in paar["schritte"]] == ["neu", "senken", "passt"]
 
 
 def test_person_nicht_beruecksichtigt():
