@@ -398,6 +398,10 @@ auftrag:
       example: tagesgeld
       selector:
         text:
+    frist:
+      example: "kuendigung:v_1a2b3c4d5e"
+      selector:
+        text:
     thema:
       selector:
         select:
@@ -406,6 +410,7 @@ auftrag:
             - freistellung
             - dokumente
             - wissen
+            - fristen
     text:
       example: "Werden beide Verträge noch abgebucht?"
       selector:

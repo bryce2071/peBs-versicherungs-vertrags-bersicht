@@ -6,6 +6,7 @@ Die Karte zeichnet nur – gerechnet wird hier, damit Sensoren, Karte und Tests 
 from __future__ import annotations
 
 import datetime
+import hashlib
 from typing import Any
 
 from . import wissen
@@ -212,8 +213,30 @@ def fristen(vertraege: list[dict[str, Any]], steuern: dict[str, Any] | None, bef
                         "vertrag": v["id"], "art": "beitrag", "wichtig": True})
     for f in (steuern or {}).get("fristen") or []:
         aus.append({"datum": f["datum"], "titel": f["titel"], "text": f.get("text") or "", "vertrag": None,
-                    "art": f.get("art") or "steuer", "wichtig": f.get("art") == "steuer"})
-    return sorted([f for f in aus if f["datum"] <= bis], key=lambda f: f["datum"])
+                    "art": f.get("art") or "steuer", "wichtig": f.get("art") == "steuer", "q": f.get("q")})
+    aus = sorted([f for f in aus if f["datum"] <= bis], key=lambda f: f["datum"])
+    vergeben: set[str] = set()
+    for f in aus:
+        f["id"] = frist_kennung(f, vergeben)
+    return aus
+
+
+def frist_kennung(f: dict[str, Any], vergeben: set[str]) -> str:
+    """Feste Kennung einer Frist – für Rückfragen an Claude und „Weitergeben“ in der Karte.
+
+    Fristen eines Vertrags: Art und Vertrag (bleibt gleich, wenn die Frist ins nächste Jahr rückt, so hängen frühere
+    Fragen weiter daran). Sonst Art, Datum und eine Prüfsumme des Titels (ohne Namen in der Kennung); gleiche Fristen
+    am selben Tag (z. B. zwei Krypto-Käufe) bekommen „:2“, „:3“ …"""
+    if f.get("vertrag"):
+        basis = f"{f['art']}:{f['vertrag']}"
+    else:
+        summe = hashlib.sha1(str(f.get("titel") or "").encode("utf-8")).hexdigest()[:8]
+        basis = f"{f['art']}:{f['datum']}:{summe}"
+    k, n = basis, 2
+    while k in vergeben:
+        k, n = f"{basis}:{n}", n + 1
+    vergeben.add(k)
+    return k
 
 
 def preisindex(vertraege: list[dict[str, Any]]) -> dict[str, Any]:

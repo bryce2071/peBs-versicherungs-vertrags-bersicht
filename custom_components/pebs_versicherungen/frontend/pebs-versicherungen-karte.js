@@ -2,19 +2,20 @@
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-versicherungen-karte
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
- * Rückfragen an Claude (je Befund, Vertrag, Dokument, Eintrag im Tab Wissen, zu Freistellungsaufträgen, Dokumenten,
- * Wissen oder allgemein) über den Dienst auftrag; beantwortet werden sie von der geplanten Claude-Aufgabe des peBs
+ * Rückfragen an Claude (je Befund, Vertrag, Dokument, Eintrag im Tab Wissen, Frist, zu Freistellungsaufträgen,
+ * Dokumenten, Wissen, Fristen oder allgemein) über den Dienst auftrag; beantwortet werden sie von der Claude-Aufgabe des peBs
  * Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und als Aufgabe in peBs
  * Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite). Dieselben Knöpfe hat jede Einschätzung
  * (Baustein „Weitergeben“): Befunde, Prüfpunkte und Möglichkeiten der Freistellungsaufträge, Steuer-Aufgaben, Eckdaten
- * eines Vertrags, die Krypto-Steuerlage, jedes Dokument und jeder Eintrag im Tab Wissen.
+ * eines Vertrags, die Krypto-Steuerlage, jedes Dokument, jeder Eintrag im Tab Wissen und jede Frist (als Aufgabe mit
+ * Frist bzw. Termin = Datum der Frist).
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
  * Verträge: aufgeklappt zuerst die versicherten Personen (Geburtsdatum, Alter, Tarife, Versicherungsnehmer), dann die
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.16.1";
+const VERSION = "1.18.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -105,9 +106,15 @@ const RF_PLATZHALTER = {
   "thema:wissen": "z. B. „Wie unterscheiden sich Tagesgeld und Geldmarktfonds bei der Einlagensicherung?“",
   dokument: "z. B. „Was steht in diesem Schreiben, und muss ich etwas tun – bis wann?“",
   wissen: "z. B. „Was bedeutet das für unsere Verträge und Konten?“",
+  frist: "z. B. „Lohnt sich die Kündigung zu diesem Termin, und was muss ich bis dahin tun?“",
+  "thema:fristen": "z. B. „Welche Fristen der nächsten drei Monate sind wirklich wichtig – und was ist jeweils zu tun?“",
 };
 // Themen für Rückfragen und der Tab, in dem sie stehen
-const RF_THEMEN = { freistellung: ["Freistellungsaufträge", "freistellung"], dokumente: ["Dokumente", "dokumente"], wissen: ["Wissen", "wissen"] };
+const RF_THEMEN = { freistellung: ["Freistellungsaufträge", "freistellung"], dokumente: ["Dokumente", "dokumente"], wissen: ["Wissen", "wissen"], fristen: ["Fristen", "fristen"] };
+// Fristen: Art wie in der Legende; als Aufgabe wird das Datum zur Frist der Aufgabe (bis dahin erledigen) bzw. zum
+// Termin (ab dann möglich oder wirksam: neuer Beitrag, Ablauf, Krypto steuerfrei)
+const FRIST_ART = { kuendigung: "Kündigungsfrist", sonderkuendigung: "Sonderkündigung", beitrag: "neuer Beitrag", ablauf: "Ablauf", steuer: "Steuer", krypto: "Krypto steuerfrei" };
+const FRIST_ALS_TERMIN = ["beitrag", "ablauf", "krypto"];
 // Freistellungsaufträge: Ampel und Prüfpunkte
 const FSA_STATUS = {
   handeln: { text: "Handlungsbedarf", icon: "mdi:alert-circle", farbe: "#dc3c3d" },
@@ -295,6 +302,265 @@ PebsSpeichern.STIL = `
   @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
   @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
 `;
+
+// ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
+// Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
+// drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
+// Ein Tipp aufs ✕ leert das Feld und meldet das der Karte wie getippt: „input“ sofort, „change“ beim Verlassen des Felds –
+// oder sofort, wenn das Feld nicht ausgewählt war. Ein Suchfeld, das nicht ausgewählt war, wird dabei nicht ausgewählt
+// (am Handy geht keine Tastatur auf). Strg+Z direkt danach holt den Text zurück. Am Aufbau der Karte ändert sich nichts:
+// Das ✕ ist ein Hintergrundbild im Feld, ein Tipp in seinen Bereich wird abgefangen. Ohne ✕ bleiben Datum und Uhrzeit,
+// schreibgeschützte Felder und Felder mit data-pebs-x="aus" (z. B. mit eigenem Knopf zum Leeren).
+// Einbinden: PebsLeeren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsLeeren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let l = PebsLeeren.gebunden.get(wurzel);
+    if (!l) {
+      l = new PebsLeeren(wurzel);
+      PebsLeeren.gebunden.set(wurzel, l);
+    }
+    return l;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.treffer = null;
+    this.ueber = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsLeeren.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne ✕
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    this.markieren(wurzel);
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver((liste) => {
+        for (const m of liste) for (const n of m.addedNodes) if (n.nodeType === 1) this.markieren(n);
+      }).observe(wurzel, { childList: true, subtree: true });
+    }
+    const an = (art, f) => wurzel.addEventListener(art, f, true);
+    an("pointerdown", (e) => this.runter(e));
+    an("mousedown", (e) => {
+      if (this.treffer && this.treffer.el === e.target) e.preventDefault(); // Fokus und Einfügemarke bleiben, wo sie sind
+    });
+    an("click", (e) => this.klick(e));
+    an("pointerover", (e) => {
+      if (e.pointerType === "mouse") this.breite(e.target);
+    });
+    an("pointermove", (e) => this.zeiger(e));
+    an("pointerout", (e) => {
+      if (e.target === this.ueber) this.zeiger(null);
+    });
+    an("focusin", (e) => this.breite(e.target));
+    an("focusout", (e) => this.verlassen(e.target));
+    an("input", (e) => {
+      if (e.isTrusted && e.target) delete e.target._pebsLeerAlt; // danach selbst getippt: Strg+Z wie gewohnt
+      if (e.target && e.target.localName === "textarea") this.breite(e.target); // Rollbalken kann dazukommen
+    });
+    an("change", (e) => {
+      if (e.target) delete e.target._pebsLeerOffen;
+    });
+    an("keydown", (e) => this.taste(e));
+  }
+
+  static feld(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.localName === "textarea") return true;
+    return el.localName === "input" && PebsLeeren.TYPEN.includes(el.type);
+  }
+
+  static suche(el) {
+    if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+    const d = el.dataset ? Object.values(el.dataset) : [];
+    const text = [el.name, el.getAttribute("class"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), ...d].join(" ");
+    return /such|search|filter/i.test(text);
+  }
+
+  // Felder kennzeichnen; ohne Platzhalter bekommen sie einen leeren, damit :placeholder-shown „leer“ anzeigt
+  markieren(knoten) {
+    const liste = PebsLeeren.feld(knoten) ? [knoten] : knoten.querySelectorAll ? knoten.querySelectorAll("input, textarea") : [];
+    for (const el of liste) {
+      if (!PebsLeeren.feld(el) || el.hasAttribute("data-pebs-x")) continue;
+      const suche = PebsLeeren.suche(el);
+      el.setAttribute("data-pebs-x", suche ? "suche" : "");
+      if (!(el.getAttribute("placeholder") || "").trim()) el.setAttribute("placeholder", " ");
+      if (suche && el.isConnected) this.breite(el);
+    }
+  }
+
+  aktiv(el) {
+    const a = el && el.getAttribute("data-pebs-x");
+    return a !== null && a !== undefined && a !== "aus";
+  }
+
+  // Schmale Felder bekommen ein kleineres ✕; in mehrzeiligen Feldern rückt es links neben den Rollbalken
+  breite(el) {
+    if (!PebsLeeren.feld(el) || !this.aktiv(el)) return;
+    if (el.localName === "textarea") {
+      const st = getComputedStyle(el);
+      const rb = el.offsetWidth - el.clientWidth - (parseFloat(st.borderLeftWidth) || 0) - (parseFloat(st.borderRightWidth) || 0);
+      const neu = rb > 0 ? `${rb}px` : "";
+      if (el.style.getPropertyValue("--pebs-x-rb") !== neu) {
+        if (neu) el.style.setProperty("--pebs-x-rb", neu);
+        else el.style.removeProperty("--pebs-x-rb");
+      }
+      return;
+    }
+    const w = el.offsetWidth;
+    if (w) el.toggleAttribute("data-pebs-x-eng", w < 110);
+  }
+
+  leer(el) {
+    try {
+      return el.matches(":placeholder-shown");
+    } catch (e) {
+      return !el.value;
+    }
+  }
+
+  // Ist das ✕ gerade zu sehen?
+  sichtbar(el, e) {
+    if (!this.aktiv(el) || el.readOnly || el.disabled || this.leer(el)) return false;
+    if (el.getAttribute("data-pebs-x") === "suche" || this.wurzel.activeElement === el) return true;
+    if (!e || e.pointerType !== "mouse") return false;
+    try {
+      return matchMedia("(any-hover: hover)").matches;
+    } catch (x) {
+      return true;
+    }
+  }
+
+  // Liegt der Zeiger auf dem ✕? Rechts im Feld, bei mehrzeiligen Feldern oben rechts
+  imX(el, e) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return false;
+    const st = getComputedStyle(el);
+    const rechts = el.localName === "textarea" // mehrzeilig: links vom Rollbalken
+      ? r.left + (parseFloat(st.borderLeftWidth) || 0) + el.clientWidth
+      : r.right - (parseFloat(st.borderRightWidth) || 0);
+    const breite = el.hasAttribute("data-pebs-x-eng") ? 26 : 34;
+    if (e.clientX < rechts - breite || e.clientX > rechts + 1) return false;
+    if (el.localName === "textarea") return e.clientY <= r.top + (parseFloat(st.borderTopWidth) || 0) + 34;
+    return true;
+  }
+
+  runter(e) {
+    this.treffer = null;
+    const el = e.target;
+    if (e.button || !PebsLeeren.feld(el) || !this.sichtbar(el, e) || !this.imX(el, e)) return;
+    this.treffer = { el, fokus: this.wurzel.activeElement === el, zeit: Date.now() };
+  }
+
+  klick(e) {
+    const t = this.treffer;
+    this.treffer = null;
+    if (!t || t.el !== e.target || e.button || Date.now() - t.zeit > 2500 || !this.imX(t.el, e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.leeren(t.el, t.fokus);
+  }
+
+  leeren(el, fokus) {
+    el._pebsLeerAlt = el.value;
+    el.value = "";
+    this.melden(el, fokus);
+    if (fokus && !el.isConnected) this.wiederfinden(el); // die Karte hat das Feld neu gezeichnet: dort weiterschreiben
+  }
+
+  // input sofort; change beim Verlassen des Felds wie beim Tippen – oder sofort, wenn es nicht ausgewählt ist
+  melden(el, fokus) {
+    let ereignis;
+    try {
+      ereignis = new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" });
+    } catch (x) {
+      ereignis = new Event("input", { bubbles: true, composed: true });
+    }
+    el.dispatchEvent(ereignis);
+    if (fokus && el.isConnected && this.wurzel.activeElement === el) el._pebsLeerOffen = true;
+    else el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  verlassen(el) {
+    if (!el || !el._pebsLeerOffen) return;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  wiederfinden(alt) {
+    const merkmal = (el) => [el.localName, el.type, el.name, el.getAttribute("class"),
+      ...[...el.attributes].filter((a) => a.name.startsWith("data-") && !a.name.startsWith("data-pebs-x")).map((a) => `${a.name}=${a.value}`)].join("|");
+    const m = merkmal(alt);
+    const gleich = [...this.wurzel.querySelectorAll("input, textarea")].filter((el) => merkmal(el) === m);
+    if (gleich.length === 1) {
+      try {
+        gleich[0].focus({ preventScroll: true });
+      } catch (x) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Strg+Z gleich nach dem Leeren holt den Text zurück
+  taste(e) {
+    const el = e.target;
+    if (!el || el._pebsLeerAlt === undefined || el.value !== "") return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== "z") return;
+    e.preventDefault();
+    const alt = el._pebsLeerAlt;
+    delete el._pebsLeerAlt;
+    el.value = alt;
+    const offen = el._pebsLeerOffen;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    if (!offen) el.dispatchEvent(new Event("change", { bubbles: true })); // war das Leeren schon gemeldet, auch das Zurückholen
+  }
+
+  // Maus über dem ✕: Hand als Zeiger, ✕ dunkler
+  zeiger(e) {
+    const el = e && e.pointerType === "mouse" && PebsLeeren.feld(e.target) && this.sichtbar(e.target, e) && this.imX(e.target, e)
+      ? e.target : null;
+    if (el === this.ueber) return;
+    if (this.ueber) this.ueber.removeAttribute("data-pebs-x-ueber");
+    this.ueber = el;
+    if (el) el.setAttribute("data-pebs-x-ueber", "");
+  }
+
+  static stil() {
+    const bild = (deckung) => `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='#7a7a7a' fill-opacity='${deckung}'/>`
+      + "<path d='M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6' stroke='#fff' stroke-width='2.2' stroke-linecap='round'/></svg>")}")`;
+    const v = '[data-pebs-x]:not([data-pebs-x="aus"]):not(:placeholder-shown):read-write';
+    const zu = (z) => [`${v}:is(:focus, [data-pebs-x="suche"])${z}`];
+    const ueber = (z) => [`${v}:hover${z}`];
+    const regel = (sel, inhalt) => `${sel.join(", ")} { ${inhalt} }`;
+    const an = `padding-right:30px !important; background-image:${bild(0.6)} !important; background-repeat:no-repeat !important;
+      background-size:18px 18px !important; background-position:right 7px center !important; background-origin:padding-box !important;`;
+    const eng = "padding-right:24px !important; background-size:15px 15px !important; background-position:right 5px center !important;";
+    const oben = "background-position:right calc(7px + var(--pebs-x-rb, 0px)) top 7px !important;";
+    const ohneDreher = "-webkit-appearance:none; appearance:none; margin:0;";
+    return `
+      ${regel(zu(""), an)}
+      ${regel(zu("[data-pebs-x-eng]"), eng)}
+      ${regel(zu("").map((s) => `textarea${s}`), oben)}
+      ${regel(zu("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+      @media (any-hover: hover) {
+        ${regel(ueber(""), an)}
+        ${regel(ueber("[data-pebs-x-eng]"), eng)}
+        ${regel(ueber("").map((s) => `textarea${s}`), oben)}
+        ${regel(ueber("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+        ${v}[data-pebs-x-ueber] { cursor:pointer !important; background-image:${bild(0.9)} !important; }
+      }
+      textarea[data-pebs-x]:not([data-pebs-x="aus"]):read-write { padding-right:30px !important; }
+      input[type="search"][data-pebs-x]:not([data-pebs-x="aus"])::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; display:none; }
+    `;
+  }
+}
+PebsLeeren.TYPEN = ["text", "search", "number", "email", "url", "tel", "password"];
+PebsLeeren.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „✕ zum Leeren“
 
 // ------------------------------------------------------------------ Markieren und kopieren (gleich in allen peBs-Karten)
 // Home Assistant sperrt im Dashboard das Markieren (hui-root: user-select:none). Der Baustein macht Texte und Zahlen der
@@ -644,11 +910,13 @@ PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [ro
 // Android-App von Home Assistant über die Android-Auswahl „Teilen mit …“ (ein intent:-Link, den die App an Android
 // weiterreicht), im Browser mit HTTPS über die Teilen-Funktion des Systems, sonst wird kopiert. „Als Aufgabe“ öffnet das
 // Formular „Neue Aufgabe“ von peBs Familienaufgaben vorausgefüllt über der Seite (ohne Familienaufgaben fehlt der Knopf).
-// Angelegte Aufgaben merkt sich der Baustein auf diesem Gerät; in der Leiste steht dann „Als Aufgabe angelegt: …“ mit Link.
-// Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff }) gibt die
-// Leiste als HTML zurück – id = fester Schlüssel des Eintrags (sonst der Titel), quelle = Name der Integration, aufgabe =
-// Titel der Aufgabe (sonst titel), notiz = Notiz der Aufgabe (sonst Titel, Text und Herkunft), kopieren = nur dieser Text
-// beim Kopieren. Die Klicks fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
+// Angelegte Aufgaben merkt sich peBs Familienaufgaben (ab 1.13.0, Feld „verweis“ = Schlüssel des Eintrags): In der
+// Leiste steht dann auf jedem Gerät „Als Aufgabe angelegt: …“ mit Link (bei älteren Fassungen nur auf diesem Gerät).
+// Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff, frist,
+// geplant }) gibt die Leiste als HTML zurück – id = fester Schlüssel des Eintrags (sonst der Titel), quelle = Name der
+// Integration, aufgabe = Titel der Aufgabe (sonst titel), notiz = Notiz der Aufgabe (sonst Titel, Text und Herkunft),
+// kopieren = nur dieser Text beim Kopieren, frist bzw. geplant = Frist bzw. Termin der Aufgabe (JJJJ-MM-TT; das
+// Formular übernimmt sie ab peBs Familienaufgaben 1.13.0). Die Klicks fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
 // umgebender Klick-Bereich nichts auf oder zu. PebsWeitergeben.text(...teile) setzt Zeilen ohne leere Teile zusammen.
 class PebsWeitergeben {
   static knoepfe(karte, e, opt = {}) {
@@ -707,6 +975,9 @@ class PebsWeitergeben {
         /* ohne eigenen Stil */
       }
     }
+    if (!PebsWeitergeben.karten) PebsWeitergeben.karten = new Set();
+    PebsWeitergeben.karten.add(karte);
+    PebsWeitergeben.verweiseLaden(karte);
     if (w.__pebsWgAn) return;
     w.__pebsWgAn = true;
     w.addEventListener("click", (ev) => {
@@ -839,7 +1110,11 @@ class PebsWeitergeben {
       notiz: PebsWeitergeben.kuerzen(e.notiz || PebsWeitergeben.teilText(e), 5000),
       tags: Array.isArray(e.tags) ? e.tags : e.tags ? [e.tags] : [],
       quelle: e.quelle || "",
+      verweis: k,
     };
+    const tag = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : "");
+    if (tag(e.frist)) vorlage.frist = tag(e.frist);
+    if (tag(e.geplant)) vorlage.geplant = tag(e.geplant);
     const K = typeof customElements !== "undefined" ? customElements.get(PebsWeitergeben.FA_KARTE) : null;
     let r = null;
     el.disabled = true;
@@ -849,7 +1124,11 @@ class PebsWeitergeben {
       } else if (hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.speichern) {
         // eslint-disable-next-line no-alert
         if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?`)) return;
-        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe: { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags } }, return_response: true });
+        const aufgabe = { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags };
+        if (vorlage.frist) aufgabe.frist = vorlage.frist;
+        if (vorlage.geplant) aufgabe.geplant = vorlage.geplant;
+        aufgabe.verweis = k;
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe }, return_response: true });
         const a = (w && w.response) || {};
         if (!a.ok || !a.aufgabe) throw new Error(a.fehler || "Speichern ging nicht.");
         r = { id: a.aufgabe.id, titel: a.aufgabe.titel };
@@ -863,9 +1142,57 @@ class PebsWeitergeben {
       el.disabled = false;
     }
     if (r && r.id) {
-      PebsWeitergeben.merken(k, { id: r.id, titel: r.titel || vorlage.titel, link: r.link || PebsWeitergeben.faLink(hass, r.id) });
+      const mitVerweis = !!(hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.verweise);
+      PebsWeitergeben.merken(k, { id: r.id, titel: r.titel || vorlage.titel, link: r.link || PebsWeitergeben.faLink(hass, r.id), verweis: mitVerweis });
       PebsWeitergeben.angelegtZeigen(karte, k);
+      PebsWeitergeben.verweiseLaden(karte, true);
     }
+  }
+
+  // Angelegte Aufgaben aus peBs Familienaufgaben (ab 1.13.0): Verweis → { id, titel, status, link } – für alle Karten
+  // der Seite zusammen, höchstens einmal je Minute (sofort = nach dem Anlegen); ohne den Dienst bleibt es beim Gerät
+  static async verweiseLaden(karte, sofort = false) {
+    const hass = karte && karte._hass;
+    if (!hass || !hass.services || !hass.services.familienaufgaben || !hass.services.familienaufgaben.verweise) return;
+    const s = PebsWeitergeben.server || (PebsWeitergeben.server = { zeit: 0, laeuft: null, liste: null });
+    if (s.laeuft) {
+      if (!sofort) return;
+      await s.laeuft;
+    }
+    if (!sofort && Date.now() - s.zeit < 60000) return;
+    const start = Date.now();
+    s.zeit = start;
+    s.laeuft = (async () => {
+      try {
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "verweise", service_data: {}, return_response: true });
+        const v = w && w.response && w.response.verweise;
+        if (v && typeof v === "object") {
+          s.liste = v;
+          s.stand = start;
+        }
+      } catch (x) {
+        /* ohne Liste: nur, was dieses Gerät sich gemerkt hat */
+      }
+    })();
+    await s.laeuft;
+    s.laeuft = null;
+    for (const k of [...PebsWeitergeben.karten || []]) {
+      if (!k.isConnected) PebsWeitergeben.karten.delete(k);
+      else if (k.shadowRoot && typeof k.shadowRoot.querySelectorAll === "function") {
+        k.shadowRoot.querySelectorAll("[data-pebs-wg-leiste]").forEach((l) => PebsWeitergeben.angelegtZeigen(k, l.dataset.pebsWgLeiste));
+      }
+    }
+  }
+
+  // Aufgabe zu einem Eintrag: aus peBs Familienaufgaben (jedes Gerät), sonst was sich dieses Gerät gemerkt hat
+  static angelegt(k) {
+    const liste = PebsWeitergeben.server && PebsWeitergeben.server.liste;
+    const a = liste && liste[k];
+    if (a && a.id) return { id: a.id, titel: a.titel, link: a.link, erledigt: a.status === "erledigt" };
+    const g = PebsWeitergeben.gemerkt()[k] || null;
+    // mit Verweis angelegt, laut der Liste (geholt nach dem Anlegen) aber nicht mehr da: inzwischen gelöscht
+    if (g && g.verweis && liste && (PebsWeitergeben.server.stand || 0) > (g.zeit || 0)) return null;
+    return g;
   }
 
   // Angelegte Aufgaben je Eintrag – nur auf diesem Gerät (Browser bzw. App)
@@ -896,10 +1223,10 @@ class PebsWeitergeben {
   }
 
   static angelegtHtml(k) {
-    const a = PebsWeitergeben.gemerkt()[k];
+    const a = PebsWeitergeben.angelegt(k);
     if (!a || !a.link) return "";
     const esc = PebsWeitergeben.esc;
-    return `<span class="pebs-wg-angelegt"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(a.link)}" data-pebs-wg="oeffnen" title="In peBs Familienaufgaben öffnen">${esc(a.titel || "öffnen")}</a></span></span>`;
+    return `<span class="pebs-wg-angelegt"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(a.link)}" data-pebs-wg="oeffnen" title="In peBs Familienaufgaben öffnen">${esc(a.titel || "öffnen")}</a>${a.erledigt ? " · erledigt" : ""}</span></span>`;
   }
 
   static angelegtZeigen(karte, k) {
@@ -948,6 +1275,8 @@ class PebsWeitergeben {
 PebsWeitergeben.FA_KARTE = "familienaufgaben-karte";
 PebsWeitergeben.SPEICHER = "pebs-weitergeben-aufgaben";
 PebsWeitergeben.liste = null;
+PebsWeitergeben.server = null; // angelegte Aufgaben laut peBs Familienaufgaben (für alle Karten der Seite)
+PebsWeitergeben.karten = null; // Karten mit Leisten – nach dem Laden der Liste die Hinweise auffrischen
 PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
   .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
     padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
@@ -975,6 +1304,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tooltip" });
+    PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
     this._tab = "uebersicht";
     this._offen = new Set();
     this._filter = { status: "laufend", person: "", kategorie: "" };
@@ -1250,8 +1580,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Verträge entstehen von selbst aus den Dokumenten in Paperless-ngx und Synology Drive – Policen, Nachträge, Beitragsrechnungen, Übersichten wie „My AXA“ –, dazu Krypto aus der Coinbase-Integration und den Kaufbestätigungen per Mail. Gleiche Vertragsnummer heißt gleicher Vertrag; eigene Angaben gehen immer vor.",
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
-      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
-      "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage, jedem Dokument (Titel, Datum, Verträge, Link) und jedem Eintrag unter „Wissen“ (Text mit Quelle) – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
+      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+      "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage, jedem Dokument (Titel, Datum, Verträge, Link), jedem Eintrag unter „Wissen“ (Text mit Quelle) und jeder Frist (als Aufgabe gleich mit ihrem Datum) – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
       "<b>Versicherte Personen:</b> Aufgeklappt steht über den Tarifen, wer versichert ist – mit Geburtsdatum und Alter, den eigenen Tarifen (bei Kranken- und Pflegezusatz aus dem Nachtrag der jeweiligen Person) und wer Versicherungsnehmer ist, dazu das Dokument mit Datum. Erkannt wird „Versicherte Person: …“ in Police, Nachtrag oder Beitragsrechnung; Personen aus Home Assistant werden über den Vornamen verknüpft (mit ihrem Bild). Stimmt etwas nicht, unter „Angaben korrigieren“ die Personen ändern.",
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
       "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
@@ -1259,6 +1589,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>Freistellungsaufträge aufklappen:</b> In jeder Kachel (Ehepaar, Kinder) lässt sich aufklappen, wie sich die Summe der Aufträge auf die Banken verteilt, woraus sich Erträge, Steuer und Erwartung zusammensetzen (je Bank und Konto, mit den Buchungen des Jahres) und unter „So verteilen“ Schritt für Schritt, welche Bank welchen Auftrag bekommt, wer unterschreibt und was sich an Steuer aus früheren Jahren zurückholen lässt. „So verteilen“ ist aufgeklappt, sobald etwas zu tun ist; was du auf- oder zuklappst, bleibt so.",
       "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen, Notiz speichern) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
+      "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
     ]);
   }
 
@@ -1285,14 +1616,14 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
-        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
+        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
         "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
         "<b>Als Aufgabe</b> öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben hier über der Karte, ohne die Seite zu wechseln. Vorausgefüllt: Titel = Befund (bei einem Vertrag: Vertrag und Frage), Notiz = Befundtext, Tipp, Verträge, Frage, komplette Antwort, Vorschläge und Quellen, Tag #Versicherungen. Den Rest ergänzen (Kategorie, für wen, Termin, Erinnerung) und speichern; „Öffnen“ im Hinweis springt zur Aufgabe. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.",
         "Nach dem Speichern steht unter der Antwort „Als Aufgabe angelegt: …“ – antippen öffnet die Aufgabe in peBs Familienaufgaben (Familien-Termine, Aufgaben), aufgeklappt und kurz hervorgehoben.",
         "<b>Unter jedem Befund</b> stehen dieselben drei Knöpfe (über den Antwort-Knöpfen „Ist so gewollt“ usw.): <b>Kopieren</b> nimmt Titel, Ersparnis bzw. Frist, Text, Tipp, Vertrag, Quellen und deine Antwort; <b>Teilen</b> schickt das mit Betreff „Wichtig: …“, „Prüfen: …“ bzw. „Hinweis: …“ und dem Zusatz „– aus peBs Versicherungen &amp; Verträge“; <b>Als Aufgabe</b> füllt Titel = Befund und Notiz = alles davon, Tag #Versicherungen.",
-        "Bei Befunden (und allen anderen Einschätzungen außer den Antworten von Claude) merkt sich „Als Aufgabe angelegt: …“ <b>dieses Gerät</b> – im Browser bzw. in der App, mit der du die Aufgabe angelegt hast; auf anderen Geräten fehlt der Hinweis, die Aufgabe selbst steht überall in peBs Familienaufgaben.",
+        "„Als Aufgabe angelegt: …“ steht bei Befunden und allen anderen Einschätzungen <b>auf jedem Gerät</b>: Die Aufgabe merkt sich in peBs Familienaufgaben (ab 1.13.0), aus welchem Eintrag sie kommt. Ist sie erledigt, steht „erledigt“ dahinter; wird sie gelöscht, verschwindet der Hinweis (spätestens nach einer Minute). Aufgaben, die vorher angelegt wurden, zeigt nur das Gerät, mit dem sie angelegt wurden.",
       ],
       diagramme: [
         "Beiträge je Jahr und Kategorie, Abbuchungen der nächsten 12 Monate, Beiträge je Person, Preisentwicklung gegen den Verbraucherpreisindex, Sparpotenzial als Wasserfall, Beiträge nach Notwendigkeit, Vermögen und Krypto-Kaufposten, Fristen und der Langzeitverlauf.",
@@ -1301,7 +1632,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       fristen: [
         "Kündigungsfristen zur Hauptfälligkeit, Sonderkündigungen, neue Beiträge, Abläufe, Steuertermine und steuerfrei werdende Krypto-Posten.",
         "Dazu Termine zu Freistellungsaufträgen: Aufträge vor Jahresende fürs neue Jahr prüfen, nachträglicher Auftrag fürs Vorjahr bis 31. Januar, letzte Frist für die Steuererklärung eines Kindes zum Erstatten, Auftrag vor der Auszahlung einer Versicherung.",
-        "Antippen öffnet den Vertrag. Alle Fristen stehen auch im Kalender der Integration.",
+        "„zum Vertrag“ öffnet den Vertrag. Alle Fristen stehen auch im Kalender der Integration.",
+        "<b>Frage an Claude</b> unter jeder Frist: Claude bekommt dazu den Vertrag mit Dokumenten, Abbuchungen und Befunden – bei Steuer-, Freistellungs- und Krypto-Fristen die Zahlen dazu. Oben im Tab steht die Frage zu allen Fristen zusammen. Die Antwort erscheint bei der Frist (in der Prüfung führt der Bezug hierher) und lässt sich kopieren, teilen oder als Aufgabe anlegen.",
+        "Unter jeder Frist: <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – mit Datum, Art, Erklärung und Vertrag. Als Aufgabe wird das Datum zur Frist der Aufgabe (bis dahin erledigen); bei neuem Beitrag, Ablauf und steuerfreiem Krypto-Posten zum Termin. Ist es schon vorbei, bleibt es leer. „Als Aufgabe angelegt: …“ steht danach auf jedem Gerät.",
       ],
       steuern: [
         "Was gehört wo in die Steuererklärung – Vorsorgeaufwand, Anlage KAP und SO, Altverträge, Betriebsrente, Wohnungsbauprämie –, wann und warum, dazu die Abgabefristen.",
@@ -1497,9 +1830,9 @@ class PebsVersicherungenKarte extends HTMLElement {
     setTimeout(() => this.shadowRoot.querySelectorAll(".befund.ziel").forEach((x) => x.classList.remove("ziel")), 2700);
   }
 
-  /* Dokument oder Wissen-Eintrag (aus den Rückfragen in der Prüfung): Tab öffnen, bündig oben, kurz hervorgehoben */
+  /* Dokument, Wissen-Eintrag oder Frist (aus den Rückfragen in der Prüfung): Tab öffnen, bündig oben, kurz hervorgehoben */
   _zuEintrag(art, id) {
-    this._tab = art === "dokument" ? "dokumente" : "wissen";
+    this._tab = { dokument: "dokumente", wissen: "wissen", frist: "fristen" }[art] || "pruefung";
     this._zielEintrag = { key: `${art}:${id}`, bis: Date.now() + 2600 };
     this._render();
     const ziel = [...this.shadowRoot.querySelectorAll("[data-eintrag]")].find((x) => x.dataset.eintrag === `${art}:${id}`);
@@ -1546,7 +1879,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
   }
 
-  _bezugKey(bezug) { return ["befund", "vertrag", "dokument", "wissen", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
+  _bezugKey(bezug) { return ["befund", "vertrag", "dokument", "wissen", "frist", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
 
   _auftraege() { return (this._d?.rueckfragen || {}).auftraege || []; }
 
@@ -1571,6 +1904,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (bezug.art === "thema") daten.thema = bezug.id;
     if (bezug.art === "dokument") daten.dokument = bezug.id;
     if (bezug.art === "wissen") daten.wissen = bezug.id;
+    if (bezug.art === "frist") daten.frist = bezug.id;
     el.disabled = true;
     const r = await this._dienstAntwort("auftrag", daten);
     el.disabled = false;
@@ -1621,11 +1955,12 @@ class PebsVersicherungenKarte extends HTMLElement {
       const [name, tab] = RF_THEMEN[bezug.id] || [bezug.id, "pruefung"];
       return `Zu <a data-tab="${tab}">${esc(bezug.titel || name)}</a>`;
     }
-    if (bezug.art === "dokument" || bezug.art === "wissen") {
+    if (bezug.art === "dokument" || bezug.art === "wissen" || bezug.art === "frist") {
       const e = this._eintrag(bezug.art, bezug.id);
-      const was = bezug.art === "dokument" ? "Zum Dokument" : "Zu";
-      if (!e) return `${was} „${esc(bezug.titel || bezug.id)}“ (${bezug.art === "dokument" ? "nicht mehr in der Liste" : "nicht mehr im Tab Wissen"})`;
-      return `${was} <a data-aktion="zu-eintrag" data-art="${bezug.art}" data-id="${esc(bezug.id)}">${esc(e.titel)}</a>${bezug.art === "wissen" ? " (Wissen)" : ""}`;
+      const was = { dokument: "Zum Dokument", wissen: "Zu", frist: "Zur Frist" }[bezug.art];
+      if (!e) return `${was} „${esc(bezug.titel || bezug.id)}“ (${{ dokument: "nicht mehr in der Liste", wissen: "nicht mehr im Tab Wissen", frist: "nicht mehr im Tab Fristen" }[bezug.art]})`;
+      const titel = bezug.art === "frist" ? `${e.titel} (${datum(e.datum)})` : e.titel;
+      return `${was} <a data-aktion="zu-eintrag" data-art="${bezug.art}" data-id="${esc(bezug.id)}">${esc(titel)}</a>${bezug.art === "wissen" ? " (Wissen)" : ""}`;
     }
     if (bezug.art === "vertrag") {
       const da = (this._d.vertraege || []).some((v) => v.id === bezug.id);
@@ -1708,6 +2043,10 @@ class PebsVersicherungenKarte extends HTMLElement {
       return { art: "Dokument", titel: dk?.titel || bezug.titel || "Dokument", dokument: dk };
     }
     if (bezug.art === "wissen") return { art: "Wissen", titel: this._eintrag("wissen", bezug.id)?.titel || bezug.titel || "Wissen" };
+    if (bezug.art === "frist") {
+      const f = this._eintrag("frist", bezug.id);
+      return { art: "Frist", titel: f ? `${f.titel} (${datum(f.datum)})` : bezug.titel || "Frist", frist: f };
+    }
     if (bezug.art === "thema") return { art: "Thema", titel: bezug.titel || (RF_THEMEN[bezug.id] || [bezug.id])[0] };
     return { art: "", titel: "Allgemeine Frage" };
   }
@@ -1732,6 +2071,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (vertraege.length) z.push(`Vertrag: ${vertraege.join(", ")}`);
     }
     if (notiz && w.dokument) z.push(...this._dokumentZeilen(w.dokument).slice(1));
+    if (notiz && w.frist) z.push(...this._fristZeilen(w.frist).slice(1));
     z.push("", `Frage${notiz && x.erstellt ? ` (${datumUhr(x.erstellt)})` : ""}:`, x.text || "");
     z.push("", `Antwort von Claude${x.beantwortet ? ` (${datumUhr(x.beantwortet)})` : ""}:`, x.antwort || "");
     if (notiz) for (const v of x.vorschlaege || []) z.push("", `Vorschlag${v.uebernommen ? " (übernommen)" : ""}: ${v.text}`);
@@ -1827,8 +2167,8 @@ class PebsVersicherungenKarte extends HTMLElement {
   _aufgabeVorlage(x) {
     const w = this._worum(x);
     const frage = String(x.text || "").split("\n")[0];
-    const titel = w.art === "Befund" ? w.titel : ["Vertrag", "Dokument", "Wissen"].includes(w.art) ? `${w.titel}: ${frage}` : frage;
-    return { titel: kuerzen(titel, 120), notiz: this._antwortText(x, true), tags: ["Versicherungen"], quelle: HERKUNFT };
+    const titel = w.art === "Befund" ? w.titel : ["Vertrag", "Dokument", "Wissen", "Frist"].includes(w.art) ? `${w.titel}: ${frage}` : frage;
+    return { titel: kuerzen(titel, 120), notiz: this._antwortText(x, true), tags: ["Versicherungen"], quelle: HERKUNFT, ...this._fristTermin(w.frist) };
   }
 
   // Als Aufgabe: Formular von peBs Familienaufgaben vorausgefüllt über dieser Seite (ab Familienaufgaben 1.10.0);
@@ -1843,7 +2183,10 @@ class PebsVersicherungenKarte extends HTMLElement {
         r = await K.neueAufgabe(this._hass, vorlage); // null = abgebrochen
       } else if (this._hass.services?.familienaufgaben?.speichern) {
         if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?\n\nNotiz: Frage, Antwort und Quellen.`)) return;
-        const w = await this._hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe: { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags } }, return_response: true });
+        const aufgabe = { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags };
+        if (vorlage.frist) aufgabe.frist = vorlage.frist;
+        if (vorlage.geplant) aufgabe.geplant = vorlage.geplant;
+        const w = await this._hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe }, return_response: true });
         const antwort = w?.response || {};
         if (!antwort.ok || !antwort.aufgabe) throw new Error(antwort.fehler || "Speichern ging nicht.");
         r = { id: antwort.aufgabe.id, titel: antwort.aufgabe.titel };
@@ -1864,11 +2207,12 @@ class PebsVersicherungenKarte extends HTMLElement {
   _eintrag(art, id) {
     if (art === "dokument") return (this._d?.dokumente || []).find((x) => x.schluessel === id) || null;
     if (art === "wissen") return (this._d?.anlage_wissen || []).find((x) => x.id === id) || null;
+    if (art === "frist") return (this._d?.diagramme?.fristen || []).find((x) => x.id === id) || null;
     return null;
   }
 
-  // Unter jedem Dokument bzw. Wissen-Eintrag – wie bei den Befunden: Kopieren, Teilen, Als Aufgabe (Baustein
-  // „Weitergeben“), darunter die Antworten von Claude und „Frage an Claude“
+  // Unter jedem Dokument, Wissen-Eintrag und jeder Frist – wie bei den Befunden: Kopieren, Teilen, Als Aufgabe
+  // (Baustein „Weitergeben“), darunter die Antworten von Claude und „Frage an Claude“
   _eintragAktionen(art, id) {
     const e = this._eintrag(art, id);
     if (!e) return "";
@@ -1876,6 +2220,9 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (art === "dokument") {
       const titel = `Dokument: ${e.titel || id}`;
       wg = PebsWeitergeben.knoepfe(this, { id: `dokument:${id}`, titel, aufgabe: titel, text: this._dokumentZeilen(e).slice(1).join("\n"), quelle: HERKUNFT, tags: ["Versicherungen"] });
+    } else if (art === "frist") {
+      const z = this._fristZeilen(e);
+      wg = PebsWeitergeben.knoepfe(this, { id: `frist:${id}`, titel: z[0], aufgabe: e.titel, text: z.slice(1).join("\n"), quelle: HERKUNFT, tags: ["Versicherungen", ...(["steuer", "krypto"].includes(e.art) ? ["Steuern"] : [])], ...this._fristTermin(e) });
     } else {
       const q = this._d?.quellen?.[e.q];
       const text = [`Risiko: ${e.risiko} · verfügbar: ${e.verfuegbar}`, e.text,
@@ -1884,6 +2231,22 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
     const frage = this._frageDetails({ art, id }, "Frage an Claude");
     return `${wg}${this._auftraegeHtml({ art, id })}${frage ? `<div class="knoepfe klein eintrag-knoepfe">${frage}</div>` : ""}`;
+  }
+
+  // Eine Frist als Text: Titel, Datum mit Abstand, Art, Erklärung, Vertrag
+  _fristZeilen(f) {
+    const t = tageBis(f.datum);
+    const wann = t < 0 ? "vorbei" : t === 0 ? "heute" : t === 1 ? "morgen" : `in ${t} Tagen`;
+    const z = [`Frist ${datum(f.datum)}: ${f.titel}`, `${datum(f.datum)} (${wann}) · ${FRIST_ART[f.art] || f.art || "Frist"}${f.wichtig ? " · wichtig" : ""}`];
+    if (f.text) z.push(f.text);
+    if (f.vertrag && f.vertrag !== "krypto") z.push(`Vertrag: ${this._vertragName(f.vertrag)}`);
+    return z;
+  }
+
+  // Als Aufgabe: Datum der Frist als Frist der Aufgabe bzw. als Termin – nur, wenn es noch nicht vorbei ist
+  _fristTermin(f) {
+    if (!f?.datum || tageBis(f.datum) < 0) return {};
+    return FRIST_ALS_TERMIN.includes(f.art) ? { geplant: f.datum } : { frist: f.datum };
   }
 
   // Ein Dokument als Text: Titel, Datum, Art, Versicherer, Verträge, Ort (Paperless-Link bzw. Ordner in Synology Drive)
@@ -1924,7 +2287,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const zuBefunden = this._auftraege().filter((x) => x.bezug?.art === "befund" && befunde.has(x.bezug.id) && ["geplant", "faellig", "laeuft"].includes(x.status)).length;
     return `<div class="rf-kopf">
       <div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div>
-      <div class="klein">${this._rueckfrageStatus()} Zu einem Befund: unten beim Befund · zu einem Vertrag: im Vertrag unter „Verträge“ · zu einem Dokument: im Tab „Dokumente“ · zu Anlageformen: im Tab „Wissen“.${zuBefunden ? ` ${zuBefunden} Rückfrage(n) zu Befunden in Arbeit.` : ""}</div>
+      <div class="klein">${this._rueckfrageStatus()} Zu einem Befund: unten beim Befund · zu einem Vertrag: im Vertrag unter „Verträge“ · zu einem Dokument: im Tab „Dokumente“ · zu Anlageformen: im Tab „Wissen“ · zu einer Frist: im Tab „Fristen“.${zuBefunden ? ` ${zuBefunden} Rückfrage(n) zu Befunden in Arbeit.` : ""}</div>
       ${neu.map((x) => this._auftragHtml(x, true)).join("")}
       ${alt.length ? `<details class="aeltere"><summary>Ältere Rückfragen (${alt.length})</summary>${alt.map((x) => this._auftragHtml(x, true)).join("")}</details>` : ""}
       <div class="knoepfe klein">${this._frageDetails({ art: "allgemein", id: "" }, "Allgemeine Frage an Claude")}</div></div>`;
@@ -2644,12 +3007,15 @@ class PebsVersicherungenKarte extends HTMLElement {
   // ------------------------------------------------------------------ Tab: Fristen
 
   _tab_fristen() {
-    const f = this._d.diagramme.fristen || [];
+    const d = this._d;
+    const f = d.diagramme.fristen || [];
     const zeilen = f.map((x) => {
       const t = tageBis(x.datum);
-      return `<div class="frist-zeile ${t < 0 ? "vorbei" : ""} ${x.wichtig ? "wichtig" : ""}"><div class="f-datum">${datum(x.datum)}<small>${t < 0 ? "vorbei" : t === 0 ? "heute" : `in ${t} Tagen`}</small></div><div><b>${esc(x.titel)}</b><div class="klein">${esc(x.text || "")}</div>${x.vertrag ? `<a class="klein" data-aktion="zu-vertrag" data-id="${esc(x.vertrag)}">zum Vertrag</a>` : ""}</div></div>`;
+      const vertrag = x.vertrag && x.vertrag !== "krypto" ? `<a class="klein" data-aktion="zu-vertrag" data-id="${esc(x.vertrag)}">zum Vertrag</a>` : "";
+      return `<div class="frist-zeile ${t < 0 ? "vorbei" : ""} ${x.wichtig ? "wichtig" : ""}${x.id ? this._zielKlasse("frist", x.id) : ""}"${x.id ? ` data-eintrag="frist:${esc(x.id)}"` : ""}><div class="f-datum">${datum(x.datum)}<small>${t < 0 ? "vorbei" : t === 0 ? "heute" : `in ${t} Tagen`}</small></div><div class="f-inhalt"><b>${esc(x.titel)}</b><div class="klein">${esc(x.text || "")}</div>${vertrag}${x.id ? this._eintragAktionen("frist", x.id) : ""}</div></div>`;
     }).join("");
-    return `<div class="hinweis">Alle Termine stehen auch im Kalender <code>calendar.pebs_versicherungen_fristen</code>. Kündigungsfristen ohne bekannte Hauptfälligkeit sind aus dem Vertragsbeginn abgeleitet – im Vertrag „Angaben korrigieren“ lässt sich das Datum setzen.</div>${this._zeitleiste(f)}<div class="fristen">${zeilen}</div>`;
+    const rf = d.rueckfragen ? `<div class="rf-kopf"><div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div><div class="klein">Zu einer Frist: unter der Frist („Frage an Claude“) – Claude bekommt dazu den Vertrag mit Dokumenten und Abbuchungen bzw. die Zahlen zu Steuer und Krypto. Zu allen Fristen zusammen, z. B. was in den nächsten Monaten wichtig ist: hier.</div>${this._auftraegeHtml({ art: "thema", id: "fristen" })}<div class="knoepfe klein">${this._frageDetails({ art: "thema", id: "fristen" }, "Frage an Claude zu den Fristen")}</div></div>` : "";
+    return `<div class="hinweis">Alle Termine stehen auch im Kalender <code>calendar.pebs_versicherungen_fristen</code>. Kündigungsfristen ohne bekannte Hauptfälligkeit sind aus dem Vertragsbeginn abgeleitet – im Vertrag „Angaben korrigieren“ lässt sich das Datum setzen.</div>${this._zeitleiste(f)}${rf}<div class="fristen">${zeilen}</div>`;
   }
 
   // ------------------------------------------------------------------ Tab: Steuern
@@ -3152,8 +3518,9 @@ class PebsVersicherungenKarte extends HTMLElement {
       .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; transition: box-shadow .4s; }
       .befund.sprung { cursor: pointer; } .befund.sprung:hover { background: var(--secondary-background-color, rgba(0,0,0,.04)); }
       .befund.kurz .pfeil { margin-left: auto; flex: none; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
-      .befund.ziel, .dok.ziel, .wissen.ziel { box-shadow: 0 0 0 2px var(--akzent); } .dok.ziel { border-radius: 10px; }
-      .eintrag-knoepfe { margin-top: 4px; } .wissen .auftraege, .dok .auftraege { margin-top: 6px; }
+      .befund.ziel, .dok.ziel, .wissen.ziel, .frist-zeile.ziel { box-shadow: 0 0 0 2px var(--akzent); } .dok.ziel, .frist-zeile.ziel { border-radius: 10px; }
+      .eintrag-knoepfe { margin-top: 4px; } .wissen .auftraege, .dok .auftraege, .frist-zeile .auftraege { margin-top: 6px; }
+      .f-inhalt { flex: 1; min-width: 0; }
       .v-tarife { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
       .v-tarife ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
       .vp-liste { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }

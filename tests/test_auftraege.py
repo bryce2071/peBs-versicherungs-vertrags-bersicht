@@ -180,6 +180,20 @@ def test_rueckfrage_zu_dokument_und_wissen():
             await r.async_auftrag({"dokument": "paperless:99", "text": "?", "wann": "lauf"})
         with pytest.raises(ServiceValidationError, match="Unbekannter Eintrag"):
             await r.async_auftrag({"wissen": "gibt_es_nicht", "text": "?", "wann": "lauf"})
+        # Frist: Titel mit Datum, Antwort im Tab Fristen; unbekannte Frist → Fehler (vor dem Abholen wieder weg)
+        u.ergebnis.setdefault("diagramme", {})["fristen"] = [
+            {"id": "kuendigung:v_rs", "datum": "2027-01-01", "titel": "Kündigungsfrist: Rechtsschutz", "text": "…",
+             "vertrag": "v_rs", "art": "kuendigung", "wichtig": True}]
+        erg = await r.async_auftrag({"frist": "kuendigung:v_rs", "text": "Kündigen?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint bei der Frist im Tab „Fristen“.")
+        assert r.liste[-1]["bezug"] == {"art": "frist", "id": "kuendigung:v_rs",
+                                        "titel": "Kündigungsfrist: Rechtsschutz (01.01.2027)"}
+        with pytest.raises(ServiceValidationError, match="Frist gibt es"):
+            await r.async_auftrag({"frist": "weg", "text": "?", "wann": "lauf"})
+        erg = await r.async_auftrag({"thema": "fristen", "text": "Was ist wichtig?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint im Tab „Fristen“.")
+        await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
+        await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
         for a in r.liste:
             a.update(faellig=UHR.jetzt.isoformat(), status="faellig")
         offen = await r.async_offene({"max": 3})

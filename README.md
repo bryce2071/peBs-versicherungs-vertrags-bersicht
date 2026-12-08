@@ -86,14 +86,15 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   „habe ich geändert“, Notiz) und bleibt im Verlauf.
 - **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“), zu jedem Dokument
   (Tab „Dokumente“ – Claude bekommt dessen Text), zu jeder Anlageform im Tab „Wissen“ (mit der Übersicht der
-  Verträge), zu den Freistellungsaufträgen, allen Dokumenten und dem Wissen (je oben im Tab) und allgemein (oben in
-  der Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
+  Verträge), zu jeder Frist (Tab „Fristen“ – mit dem Vertrag bzw. den Zahlen zu Steuer und Krypto), zu den
+  Freistellungsaufträgen, allen Dokumenten, dem Wissen und allen Fristen (je oben im Tab) und allgemein (oben in der
+  Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
   morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
   [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; den
   Sofort-Start übernimmt der Assistent ab 1.4.0 mit `pebs_assistent.claude_starten` – mit Sammelpause und erst nach
   einem gerade laufenden Lauf). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
   Bedarf die Vertragsdokumente, sucht in peBs Kontoauszüge und Paperless und schlägt allgemeines Wissen nach – nur
-  lesend. Die Antwort steht beim Befund, Vertrag, Dokument bzw. Eintrag, mit Quellen und Vorschlägen (Befund beantworten,
+  lesend. Die Antwort steht beim Befund, Vertrag, Dokument, Eintrag bzw. bei der Frist, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
   „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
 - **Antwort weitergeben:** Unter jeder Antwort **Kopieren** (nur die Antwort – auch ohne HTTPS), **Teilen** (Frage,
@@ -105,7 +106,10 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 - **Dokument oder Wissen weitergeben:** Jedes Dokument hat dieselben Knöpfe **Kopieren**, **Teilen** (weiterleiten
   an eine App) und **Als Aufgabe** – mit Titel, Datum, Art, Versicherer, Verträgen und dem Link zu Paperless bzw. dem
   Ordner in Synology Drive (die Datei selbst nicht). Ebenso jeder Eintrag im Tab „Wissen“ (Text, Risiko,
-  Verfügbarkeit, Quelle und Stand).
+  Verfügbarkeit, Quelle und Stand) und jede Frist (Datum, Art, Erklärung, Vertrag – als Aufgabe gleich mit dem Datum
+  als Frist bzw. bei neuem Beitrag, Ablauf und Krypto als Termin; ab peBs Familienaufgaben 1.13.0).
+  „Als Aufgabe angelegt: …“ steht danach auf jedem Gerät: Die Aufgabe merkt sich in peBs Familienaufgaben (ab
+  1.13.0), aus welchem Eintrag sie kommt (Dienst `familienaufgaben.verweise`).
 - **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
   Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen und eine Kurzfassung der Freistellungsaufträge.
 - **Freistellungsaufträge (eigener Tab):** Je Sparer-Pauschbetrag („Topf“) – Ehepaar gemeinsam 2.000 €, jedes Kind

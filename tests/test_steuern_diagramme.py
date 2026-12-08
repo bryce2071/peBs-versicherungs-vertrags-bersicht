@@ -42,3 +42,26 @@ def test_summen_und_zahlkalender():
     zk = diagramme.zahlkalender(vs, HEUTE)
     maerz = zk["monate"].index("2027-03")
     assert zk["reihen"]["fahrzeug"][maerz] == 400.0 and sum(zk["reihen"]["haus"]) == 120.0
+
+
+def test_fristen_mit_fester_kennung():
+    vs = [{"id": "v_a", "name": "Hausrat", "status": "aktiv", "kuendigen_bis": "2027-01-01",
+           "naechste_faelligkeit": "2027-04-01", "kuendigung_monate": 3,
+           "kuenftig": {"datum": "2027-04-01", "jahresbeitrag": 120.0}, "jahresbeitrag": 100.0}]
+    st = {"fristen": [
+        {"datum": "2027-02-03", "titel": "BTC-Kauf wird steuerfrei", "text": "0.002 BTC", "art": "krypto",
+         "q": "krypto_steuer"},
+        {"datum": "2027-02-03", "titel": "BTC-Kauf wird steuerfrei", "text": "0.003 BTC", "art": "krypto",
+         "q": "krypto_steuer"},
+        {"datum": "2026-12-31", "titel": "Freistellungsaufträge für 2027 prüfen", "art": "steuer", "q": "fsa"}]}
+    f = diagramme.fristen(vs, st, [], HEUTE)
+    ids = [x["id"] for x in f]
+    assert len(set(ids)) == len(ids)
+    assert "kuendigung:v_a" in ids and "beitrag:v_a" in ids
+    krypto = [x for x in f if x["art"] == "krypto"]
+    assert krypto[1]["id"] == krypto[0]["id"] + ":2" and krypto[0]["id"].startswith("krypto:2027-02-03:")
+    assert next(x for x in f if x["art"] == "steuer")["q"] == "fsa"
+    # gleiche Eingaben – gleiche Kennungen; rückt die Kündigungsfrist ein Jahr weiter, bleibt ihre Kennung
+    assert [x["id"] for x in diagramme.fristen(vs, st, [], HEUTE)] == ids
+    vs[0]["kuendigen_bis"] = "2027-03-01"
+    assert "kuendigung:v_a" in [x["id"] for x in diagramme.fristen(vs, st, [], HEUTE)]

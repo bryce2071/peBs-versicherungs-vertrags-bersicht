@@ -1,7 +1,8 @@
 """Rückfragen an Claude (ohne Home Assistant): Zeitpunkte, Prüfung der Antworten, Zusammenhang für die Claude-Aufgabe.
 
-Zu jedem Befund der Prüfung, zu einem Vertrag, zu einem Dokument, zu einem Eintrag im Tab „Wissen“, zu einem Thema
-(Freistellungsaufträge, Dokumente, Wissen) oder allgemein lässt sich eine Frage oder ein Auftrag an Claude stellen –
+Zu jedem Befund der Prüfung, zu einem Vertrag, zu einem Dokument, zu einem Eintrag im Tab „Wissen“, zu einer Frist,
+zu einem Thema (Freistellungsaufträge, Dokumente, Wissen, Fristen) oder allgemein lässt sich eine Frage oder ein Auftrag
+an Claude stellen –
 sofort, in 1–48 Stunden, heute Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet
 werden sie von der geplanten Claude-Aufgabe des peBs Assistenten (``offene_auftraege`` → ``auftrag_speichern``). Eine
 Antwort kann Vorschläge enthalten (Befund beantworten, Vertragsangaben ändern, Dokument zuordnen), die man mit einem
@@ -31,9 +32,12 @@ ANTWORT_TEXT = {"gewollt": "Ist so gewollt", "geaendert": "Habe ich geändert", 
 STATUS_TEXT = {"aktiv": "aktiv", "beitragsfrei": "beitragsfrei", "gekuendigt": "gekündigt", "beendet": "beendet",
                "unklar": "unklar"}
 # Themen für Rückfragen ohne Befund oder Vertrag (je ein Tab in der Karte)
-THEMEN = {"freistellung": "Freistellungsaufträge", "dokumente": "Dokumente", "wissen": "Wissen"}
+THEMEN = {"freistellung": "Freistellungsaufträge", "dokumente": "Dokumente", "wissen": "Wissen", "fristen": "Fristen"}
 # Worauf sich eine Rückfrage beziehen kann (sonst: allgemein)
-BEZUG_ARTEN = ("befund", "vertrag", "dokument", "wissen", "thema")
+BEZUG_ARTEN = ("befund", "vertrag", "dokument", "wissen", "frist", "thema")
+# Arten der Fristen (wie die Legende im Tab „Fristen“)
+FRIST_ARTEN = {"kuendigung": "Kündigungsfrist", "sonderkuendigung": "Sonderkündigung", "beitrag": "neuer Beitrag",
+               "ablauf": "Ablauf", "steuer": "Steuer", "krypto": "Krypto steuerfrei"}
 DOKUMENTE_IM_KONTEXT = 100  # Thema „Dokumente“: so viele Dokumente (die neuesten) kurz mitgeben
 VOLLE_VERTRAEGE = 3  # Frage zu einem Dokument: bis zu so vielen Verträgen alles, sonst kurz (z. B. Übersichten)
 # Befunde, deren Rückfragen die Auswertung der Freistellungsaufträge mitbekommen
@@ -216,11 +220,12 @@ def starts_stunde(starts: Any, jetzt: dt.datetime) -> list[str]:
 # ---------------------------------------------------------------- Rückfragen: Bezug, Zustand, Aufräumen
 
 def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None, dokument: Any = None,
-              wissen_id: Any = None) -> dict[str, str]:
+              wissen_id: Any = None, frist_id: Any = None) -> dict[str, str]:
     """Worauf sich eine Rückfrage bezieht: Befund, Vertrag, Dokument (Schlüssel wie „paperless:123“), Eintrag im Tab
-    „Wissen“, Thema (Freistellungsaufträge, Dokumente, Wissen) oder allgemein."""
+    „Wissen“, Frist (Kennung aus dem Tab „Fristen“), Thema (Freistellungsaufträge, Dokumente, Wissen, Fristen) oder
+    allgemein."""
     b, v, t = text(befund_id, 200), text(vertrag_id, 120), text(thema, 40)
-    d, w = text(dokument, 400), text(wissen_id, 60)
+    d, w, f = text(dokument, 400), text(wissen_id, 60), text(frist_id, 200)
     if b:
         return {"art": "befund", "id": b}
     if v:
@@ -229,6 +234,8 @@ def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None, dokument: Any 
         return {"art": "dokument", "id": d}
     if w:
         return {"art": "wissen", "id": w}
+    if f:
+        return {"art": "frist", "id": f}
     if t in THEMEN:
         return {"art": "thema", "id": t}
     return {"art": "allgemein", "id": ""}
@@ -663,6 +670,37 @@ def wissen_kontext(w: dict[str, Any], ergebnis: dict[str, Any]) -> dict[str, Any
     return k
 
 
+def fristen_liste(ergebnis: dict[str, Any]) -> list[dict[str, Any]]:
+    return list((ergebnis.get("diagramme") or {}).get("fristen") or [])
+
+
+def frist_finden(ergebnis: dict[str, Any], kennung: Any) -> dict[str, Any] | None:
+    return next((f for f in fristen_liste(ergebnis) if f.get("id") == kennung), None)
+
+
+def frist_kontext(f: dict[str, Any], ergebnis: dict[str, Any]) -> dict[str, Any]:
+    """Eine Frist aus dem Tab „Fristen“: Datum, Art, Titel, Text und der Vertrag (Name)."""
+    k = {x: f[x] for x in ("id", "datum", "titel", "text") if not _leer(f.get(x))}
+    k["art"] = FRIST_ARTEN.get(f.get("art"), f.get("art"))
+    if f.get("wichtig"):
+        k["wichtig"] = True
+    if f.get("vertrag"):
+        v = next((v for v in ergebnis.get("vertraege") or [] if v["id"] == f["vertrag"]), None)
+        k["vertrag"] = (v or {}).get("name") or f["vertrag"]
+    return k
+
+
+def steuern_kurz(ergebnis: dict[str, Any]) -> dict[str, Any]:
+    """Für Fristen zur Steuer: Jahr, Veranlagung und was in die Steuererklärung gehört (wie im Tab „Steuern“)."""
+    st = ergebnis.get("steuern") or {}
+    return {
+        "jahr": st.get("jahr"), "veranlagung": st.get("veranlagung"),
+        "aufgaben": [{x: a[x] for x in ("was", "wo", "wann", "warum", "betrag") if not _leer(a.get(x))}
+                     for a in (st.get("aufgaben") or [])[:15]],
+        "fristen": [{x: f.get(x) for x in ("datum", "titel")} for f in st.get("fristen") or []],
+    }
+
+
 def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
     """Titel zur Anzeige (Befund- bzw. Vertragsname); bleibt gespeichert, falls der Befund später wegfällt."""
     if bezug.get("art") == "befund":
@@ -676,6 +714,9 @@ def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
         return text((dokument_finden(ergebnis, bezug.get("id")) or {}).get("titel"), 160)
     if bezug.get("art") == "wissen":
         return text((wissen_eintrag(ergebnis, bezug.get("id")) or {}).get("titel"), 160)
+    if bezug.get("art") == "frist":
+        f = frist_finden(ergebnis, bezug.get("id"))
+        return text(f"{f['titel']} ({_de(f['datum'])})", 160) if f else ""
     if bezug.get("art") == "thema":
         return THEMEN.get(str(bezug.get("id") or ""), "")
     return "Allgemeine Frage"
@@ -712,6 +753,26 @@ def frage_kontext(a: dict[str, Any], ergebnis: dict[str, Any], auftraege: list[d
         elif bezug.get("id") == "wissen":
             k["wissen"] = [wissen_kontext(w, ergebnis) for w in ergebnis.get("anlage_wissen") or []]
             k["uebersicht"] = uebersicht_kontext(ergebnis)
+        elif bezug.get("id") == "fristen":
+            k["fristen"] = [frist_kontext(f, ergebnis) for f in fristen_liste(ergebnis)]
+            k["uebersicht"] = uebersicht_kontext(ergebnis)
+    elif bezug.get("art") == "frist":
+        f = frist_finden(ergebnis, bezug.get("id") or "")
+        if f is None:
+            k["hinweis"] = "Diese Frist steht nicht mehr im Tab „Fristen“ (vorbei oder geändert)."
+            k["uebersicht"] = uebersicht_kontext(ergebnis)
+        else:
+            k["frist"] = frist_kontext(f, ergebnis)
+            if f.get("vertrag"):
+                vids = [f["vertrag"]]
+                k["befunde_zum_vertrag"] = [befund_kontext(b) for b in befunde.values()
+                                            if f["vertrag"] in (b.get("vertraege") or [])]
+            elif f.get("art") == "krypto" and "krypto" in vertraege:
+                vids = ["krypto"]  # Kaufposten, Bestand und Steuerlage stehen beim Krypto-Vertrag
+            elif f.get("q") == "fsa":
+                k["freistellung"] = freistellung.kontext(ergebnis.get("freistellung"))
+            else:
+                k["steuern"] = steuern_kurz(ergebnis)
     elif bezug.get("art") == "dokument":
         d = dokument_finden(ergebnis, bezug.get("id") or "")
         if d is not None:
