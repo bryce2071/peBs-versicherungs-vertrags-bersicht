@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.18.0";
+const VERSION = "1.18.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -1545,10 +1545,12 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (this._hilfeOffen) return;
     this._hilfeOffen = new Set();
     this._aufOffen = new Set();
+    this._aufGesetzt = new Set();  // von Hand auf- oder zugeklappt – dann gilt das statt der Vorgabe
     const merken = (el, offen) => {
       const satz = el?.dataset?.hilfe ? this._hilfeOffen : el?.dataset?.auf ? this._aufOffen : null;
       if (!satz) return;
       const k = el.dataset.hilfe || el.dataset.auf;
+      if (el.dataset.auf) this._aufGesetzt.add(k);
       if (offen) satz.add(k); else satz.delete(k);
     };
     const wurzel = this.shadowRoot || this;
@@ -1559,10 +1561,11 @@ class PebsVersicherungenKarte extends HTMLElement {
     wurzel.addEventListener("toggle", (ev) => merken(ev.target, ev.target?.open), true);
   }
 
-  /* Attribute für einen zugeklappten Bereich, dessen Zustand erhalten bleibt */
-  _auf(key) {
+  /* Attribute für einen zugeklappten Bereich, dessen Zustand erhalten bleibt; „standard“ = offen, bis man ihn zuklappt */
+  _auf(key, standard = false) {
     this._merkerEinrichten();
-    return `data-auf="${esc(key)}"${this._aufOffen.has(key) ? " open" : ""}`;
+    const offen = this._aufGesetzt.has(key) ? this._aufOffen.has(key) : standard;
+    return `data-auf="${esc(key)}"${offen ? " open" : ""}`;
   }
 
   /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
@@ -1583,7 +1586,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
       "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
       "<b>Freistellungsaufträge</b> haben einen eigenen Tab: je Ehepaar bzw. Kind der Sparer-Pauschbetrag, die Aufträge je Bank, Zinsen, Dividenden und einbehaltene Kapitalertragsteuer aus dem Finanzguru-Export (ohne Export aus peBs Kontoauszüge) – mit Prüfung, Vorschlag zur Verteilung und dem Weg, zu viel gezahlte Steuer zurückzuholen. Die Zahl am Tab zählt, was zu tun ist.",
-      "<b>Freistellungsaufträge aufklappen:</b> In jeder Kachel (Ehepaar, Kinder) lässt sich aufklappen, wie sich die Summe der Aufträge auf die Banken verteilt, woraus sich Erträge, Steuer und Erwartung zusammensetzen (je Bank und Konto, mit den Buchungen des Jahres) und unter „So verteilen“ Schritt für Schritt, welche Bank welchen Auftrag bekommt und wer unterschreibt. Was aufgeklappt ist, bleibt offen.",
+      "<b>Freistellungsaufträge aufklappen:</b> In jeder Kachel (Ehepaar, Kinder) lässt sich aufklappen, wie sich die Summe der Aufträge auf die Banken verteilt, woraus sich Erträge, Steuer und Erwartung zusammensetzen (je Bank und Konto, mit den Buchungen des Jahres) und unter „So verteilen“ Schritt für Schritt, welche Bank welchen Auftrag bekommt, wer unterschreibt und was sich an Steuer aus früheren Jahren zurückholen lässt. „So verteilen“ ist aufgeklappt, sobald etwas zu tun ist; was du auf- oder zuklappst, bleibt so.",
       "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen, Notiz speichern) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
@@ -1642,7 +1645,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "<b>Töpfe:</b> Ein Ehepaar hat zusammen 2.000 € Sparer-Pauschbetrag, jedes Kind eigene 1.000 €. Wer zu wem gehört, erkennt die Karte an den Kontonamen („Giro Max Erika“, „Sparbuch Lena“) – unten unter „Personen zuordnen“ lässt sich das ändern.",
         "<b>Zahlen:</b> Zinsen, Dividenden und die einbehaltene Kapitalertragsteuer kommen aus dem Finanzguru-Export (bzw. peBs Kontoauszüge), je Konto, Bank und Jahr. Eigene Angaben – Aufträge, Erträge laut Jahressteuerbescheinigung – gehen vor.",
         "<b>Passt noch alles?</b> Rot = Steuer einbehalten, obwohl der Pauschbetrag reicht; orange = prüfen (z. B. Auftrag noch nicht eingetragen); grün = passt. Befunde lassen sich wie in der Prüfung beantworten oder an Claude weitergeben; weitere Hinweise und was passt, stehen zugeklappt darunter.",
-        "<b>Kacheln aufklappen:</b> „… – so verteilt“ zeigt jeden eingetragenen Auftrag mit Bank, Betrag und Datum, dazu Banken ohne Auftrag und was noch frei ist. „Erträge und Steuer je Bank“ zerlegt die Zahlen der Kachel nach Bank und Konto (bei Bausparverträgen ohne Kontodaten: Guthaben und Zins aus dem Vertrag), mit Vorjahr und den Buchungen des Jahres. „So verteilen“ nennt die Schritte in der Reihenfolge, in der sie zu tun sind: erst nachsehen, wo vermutlich ein Auftrag liegt, der hier fehlt, dann neu erteilen oder erhöhen (rot = es wird Steuer einbehalten oder die nächste Zinsgutschrift steht an), dann senken – und was passt. Darunter, wer unterschreibt, und die Summe danach.",
+        "<b>Kacheln aufklappen:</b> „… – so verteilt“ zeigt jeden eingetragenen Auftrag mit Bank, Betrag und Datum, dazu Banken ohne Auftrag und was noch frei ist. „Erträge und Steuer je Bank“ zerlegt die Zahlen der Kachel nach Bank und Konto (bei Bausparverträgen ohne Kontodaten: Guthaben und Zins aus dem Vertrag), mit Vorjahr und den Buchungen des Jahres. „So verteilen“ nennt die Schritte in der Reihenfolge, in der sie zu tun sind: erst nachsehen, wo vermutlich ein Auftrag liegt, der hier fehlt, dann neu erteilen oder erhöhen (rot = es wird Steuer einbehalten oder die nächste Zinsgutschrift steht an), dann senken – und was passt. Darunter, wer unterschreibt, die Summe danach und „Steuer zurückholen“ für frühere Jahre (mit Frist; bei Kindern über eine eigene Steuererklärung). Ist etwas zu tun, steht „So verteilen“ gleich offen.",
         "<b>Vorschlag:</b> je Bank die erwarteten Erträge plus 25 % Puffer, auf 50 € aufgerundet. Bestehende Aufträge bleiben, solange der Pauschbetrag reicht – gesenkt wird nur, was sonst darüber ginge (zuerst Aufträge ohne Erträge). Bei Bausparverträgen mit unbekannten Zinsen bleibt der Auftrag. Der Rest kommt als Reserve zu der Bank, bei der ohnehin ein Auftrag geändert wird; fehlt irgendwo noch der Betrag eines bestehenden Auftrags, wird der Rest erst danach verteilt, damit die Summe nicht über den Pauschbetrag geht. Was frei bleibt, darf frei bleiben. „Übernehmen“ erst, wenn die Aufträge bei den Banken so erteilt sind – Banken zum Nachsehen trägst du selbst mit dem echten Betrag ein.",
         "Dazu künftige Erträge aus Verträgen (z. B. Auszahlung einer Unfallversicherung mit Beitragsrückgewähr), Alternativen (Kinder, NV-Bescheinigung, Steuer zurückholen …) und alle Regeln mit Quelle und Stand.",
         "<b>Eintragen:</b> Bei jeder Bank „Auftrag eintragen“ bzw. „Auftrag ändern“ (den Betrag zeigt das Online-Banking bzw. die App der Bank, meist unter „Service“ oder „Steuern“ → „Freistellungsauftrag“; die Jahressteuerbescheinigung nennt nur den genutzten Teil), unter dem Namen ein Auftrag für eine weitere Bank. Ganz unten: Personen zuordnen, Kapitalerträge von Hand (gehen vor den Buchungen) und die Konten mit Kapitalerträgen.",
@@ -3097,7 +3100,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       <div class="fsa-zeile"><span>Steuer einbehalten ${j}</span><b class="${steuer > 0 ? "rot" : ""}">${eur(steuer)}</b></div>
       <div class="fsa-zeile"><span>erwartet (12 Monate)</span><b>${eur(i.erwartet)}</b></div>
       ${this._fsaKachelZahlen(i, j, k)}
-      ${this._fsaKachelPlan(i, k)}
+      ${this._fsaKachelPlan(i, j, k)}
     </div>`;
   }
 
@@ -3144,19 +3147,24 @@ class PebsVersicherungenKarte extends HTMLElement {
     </details>`;
   }
 
-  /* Kachel aufgeklappt: „So verteilen“ – Schritt für Schritt, welche Bank welchen Auftrag bekommt */
-  _fsaKachelPlan(i, k) {
+  /* Kachel: „So verteilen“ – Schritt für Schritt, welche Bank welchen Auftrag bekommt, dazu was sich an Steuer aus
+     früheren Jahren zurückholen lässt. Aufgeklappt, sobald etwas zu tun ist (bis man es zuklappt). */
+  _fsaKachelPlan(i, j, k) {
     const s = i.schritte || [];
     if (!s.length) return "";
     const tun = s.filter((x) => x.art !== "passt");
+    const zurueck = (i.erstattung || []).filter((e) => e.jahr < j && e.betrag > 0);
+    const zurueckSumme = zurueck.reduce((a, e) => a + e.betrag, 0);
+    const zurueckHtml = zurueck.length ? `<div class="fsa-zurueck"><b>Steuer zurückholen: ${eur(zurueckSumme)}</b>${zurueckSumme < 5 ? " <small>– bei so kleinen Beträgen lohnt das kaum</small>" : ""}<ul class="klein">${zurueck.map((e) => `<li>${e.jahr}: ${eur(e.betrag)} – ${esc(e.wie)}${e.frist ? ` <b>bis ${datum(e.frist)}</b>` : ""}</li>`).join("")}</ul></div>` : "";
     const icon = { nachsehen: "mdi:magnify", neu: "mdi:file-sign", erhoehen: "mdi:arrow-up-bold-circle-outline", senken: "mdi:arrow-down-bold-circle-outline", pruefen: "mdi:help-circle-outline", passt: "mdi:check-circle-outline" };
     const ziel = (x) => (x.art === "nachsehen" ? "" : x.art === "passt" ? `<span class="fsa-ziel">${eur0(x.ziel)}</span>` : `<span class="fsa-ziel">${x.jetzt ? `${eur0(x.jetzt)} → ` : ""}${eur0(x.ziel)}</span>`);
     const liste = s.map((x) => `<li class="${x.art}${x.dringend ? " dringend" : ""}"><ha-icon icon="${icon[x.art] || "mdi:circle-small"}"></ha-icon><div><div class="fsa-schritt-kopf"><b>${esc(x.bank)}</b>${ziel(x)}</div><div>${esc(x.text)}</div></div></li>`).join("");
-    const titel = tun.length ? `So verteilen – ${tun.length} ${tun.length === 1 ? "Schritt" : "Schritte"}` : "So verteilen – passt alles";
-    return `<details class="fsa-auf fsa-plan" ${this._auf(`${k}:plan`)}><summary>${titel}</summary>
+    const titel = (tun.length ? `So verteilen – ${tun.length} ${tun.length === 1 ? "Schritt" : "Schritte"}` : "So verteilen – passt alles") + (zurueck.length ? " · Steuer zurückholen" : "");
+    return `<details class="fsa-auf fsa-plan" ${this._auf(`${k}:plan`, tun.length > 0)}><summary>${titel}</summary>
       <ol class="fsa-schritte">${liste}</ol>
       <div class="klein"><b>${esc(i.plan_text || "")}</b></div>
-      <div class="klein">${esc(i.wer || "")} Alle Aufträge zusammen dürfen höchstens ${eur0(i.grenze)} sein.</div>
+      <div class="klein">${esc(i.wer || "")} Alle Aufträge zusammen dürfen höchstens ${eur0(i.grenze)} sein; jeder Topf ist getrennt – zwischen Eltern und Kindern lässt sich nichts verschieben.</div>
+      ${zurueckHtml}
       <a class="klein" data-aktion="zu-fsa-inhaber" data-id="${esc(i.id)}">Einzelheiten und Eintragen bei den Banken weiter unten</a>
     </details>`;
   }
@@ -3654,6 +3662,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       .fsa-schritte li { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; }
       .fsa-schritte li > ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--akzent); margin-top: 1px; }
       .fsa-schritte li.dringend > ha-icon { color: ${FSA_STATUS.handeln.farbe}; } .fsa-schritte li.passt > ha-icon { color: ${FSA_STATUS.ok.farbe}; } .fsa-schritte li.passt { color: var(--ink2); }
+      .fsa-zurueck { background: color-mix(in srgb, var(--akzent) 7%, transparent); border-radius: 8px; padding: 6px 8px; margin: 6px 0; } .fsa-zurueck ul { margin: 4px 0 0; }
       .fsa-schritt-kopf { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .fsa-ziel { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; color: var(--ink); }
       .fsa-punkt { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
       .fsa-punkt > ha-icon { --mdc-icon-size: 20px; flex: none; margin-top: 1px; } .fsa-punkt .tipp { margin-top: 4px; } .fsa-punkt .tipp ha-icon { --mdc-icon-size: 15px; }
