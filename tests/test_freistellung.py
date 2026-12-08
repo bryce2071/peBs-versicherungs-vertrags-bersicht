@@ -119,18 +119,31 @@ def test_auswerten_toepfe_status_und_befunde():
     assert muster["erwartet"] == 500.0 and muster["konten"][0]["kontostand"] == 15000.0
     _, beispiel = _topf(erg, "paar", "beispielbank")
     assert beispiel["status"] == "steuer_ohne_auftrag" and beispiel["steuer"] == {"2026": 5.0}
-    # Vorschlag: erwartete Erträge + 25 %, auf 50 € aufgerundet, der Rest als Reserve – nie über dem Pauschbetrag
+    # Vorschlag: erwartete Erträge + 25 %, auf 50 € aufgerundet; der bestehende Auftrag bleibt, der Rest geht als
+    # Reserve zu der Bank, bei der ohnehin ein Auftrag neu erteilt wird – nie über dem Pauschbetrag
     assert (muster["bedarf"], beispiel["bedarf"]) == (650, 50)
-    assert (muster["vorschlag"], beispiel["vorschlag"]) == (1950, 50) and muster["reserve"]
-    assert paar["vorschlag_summe"] == 2000
-    assert muster["aktion"] == "passt – den Rest des Pauschbetrags hier als Reserve (bis 1.950 €) eintragen"
-    assert beispiel["aktion"] == "neu erteilen: 50 €"
+    assert (muster["vorschlag"], beispiel["vorschlag"]) == (1500, 500) and beispiel["reserve"] and not muster["reserve"]
+    assert paar["vorschlag_summe"] == 2000 and paar["nachsehen"] == []
+    assert (muster["aktion"], muster["schritt"]) == ("passt", "passt")
+    assert (beispiel["aktion"], beispiel["schritt"]) == ("neu erteilen: 500 €", "neu")
+    # So verteilen: erst die neue Bank (Steuer einbehalten), dann was passt
+    assert [(s["bank"], s["art"], s["ziel"]) for s in paar["schritte"]] == [("Beispielbank", "neu", 500),
+                                                                            ("Musterbank", "passt", 1500)]
+    neu = paar["schritte"][0]
+    assert neu["dringend"] and "Nötig wären 50 €, der Rest ist Reserve" in neu["text"]
+    assert "gilt er fürs ganze Jahr" in neu["text"] and "beide" in paar["wer"]
+    assert paar["plan_text"].startswith("Danach: 2.000 € von 2.000 € verteilt")
     assert paar["erstattung"] == [{"jahr": 2026, "betrag": 5.0, "frist": "2027-01-31",
                                    "wie": paar["erstattung"][0]["wie"]}]
     assert "bis 31.01.2027" in paar["erstattung"][0]["wie"]
 
     lena, volksbank = _topf(erg, "person.lena", "volksbank")
     assert volksbank["status"] == "steuer_ohne_auftrag" and volksbank["vorschlag"] == 1000
+    # Zinsen kamen im Vorjahr am 30.12. – der Auftrag sollte vorher da sein
+    schritt = lena["schritte"][0]
+    assert (schritt["art"], schritt["ziel"], schritt["dringend"]) == ("neu", 1000, True)
+    assert "um den 30.12." in schritt["text"] and "bis 31.01.2027" in schritt["text"]
+    assert "Steuer-ID von Lena" in lena["wer"] and "Eltern" in lena["wer"]
     assert lena["erstattung"][0]["jahr"] == 2025 and lena["erstattung"][0]["betrag"] == 26.38
     assert lena["erstattung"][0]["frist"] == "2029-12-31" and "Steuererklärung 2025 für Lena" in lena["erstattung"][0]["wie"]
     tom, tom_vb = _topf(erg, "person.tom", "volksbank")
@@ -168,11 +181,50 @@ def test_auftraege_zu_hoch_ungenutzt_und_von_hand():
     assert "steuer_fsa:zu_hoch" in befunde  # 2.300 € beim Ehepaar
     _, alt = _topf(erg, "paar", "altbank")
     assert alt["status"] == "ungenutzt" and alt["vorschlag"] == 0 and alt["aktion"] == "senken auf 0 €"
+    # gesenkt wird nur der ungenutzte Auftrag; die Musterbank bleibt, der Rest geht zur neuen Bank
+    paar, muster = _topf(erg, "paar", "musterbank")
+    _, beispiel = _topf(erg, "paar", "beispielbank")
+    assert (muster["vorschlag"], muster["schritt"]) == (1800, "passt")
+    assert (beispiel["vorschlag"], beispiel["reserve"]) == (200, True) and paar["vorschlag_summe"] == 2000
+    assert [s["art"] for s in paar["schritte"]] == ["neu", "senken", "passt"]
     # Jahressteuerbescheinigung geht vor den Buchungen: 2025 keine Steuer bei Lena
     lena, vb = _topf(erg, "person.lena", "volksbank")
     assert vb["steuer"] == {"2025": 0.0} and vb["manuell"]["2025"]["bank"] == "Volksbank"
     assert vb["manuell"]["2025"]["fuer"] == "person.lena" and vb["status"] == "ok" and lena["erstattung"] == []
     assert "fsa_steuer:person.lena:volksbank" not in befunde
+
+
+def test_vorschlag_erst_nachsehen_und_vertrag_unbekannt():
+    # Musterbank zahlt Zinsen ohne Steuerabzug, eingetragen ist dort nichts – vermutlich liegt ein Auftrag, der hier
+    # fehlt. Bei der Bausparkasse liegt ein Auftrag; die Zinsen aus dem Bausparvertrag sind unbekannt.
+    vertraege = [{"id": "v_bs", "name": "Bausparen", "hauptsparte": "bausparen", "status": "aktiv",
+                  "bank": "Muster Bausparkasse", "personen": ["person.max", "person.erika"]}]
+    erg = _auswerten(eintraege={"muster_bausparkasse": {"bank": "Muster Bausparkasse", "betrag": 400.0,
+                                                        "fuer": "gemeinsam"}}, vertraege=vertraege)
+    paar, muster = _topf(erg, "paar", "musterbank")
+    _, bauspar = _topf(erg, "paar", "muster")
+    _, beispiel = _topf(erg, "paar", "beispielbank")
+    assert muster["status"] == "ohne_auftrag" and muster["schritt"] == "nachsehen"
+    assert paar["nachsehen"] == ["Musterbank"] and paar["reserve_bei"] is None
+    # nichts als Reserve verteilen, solange der Betrag bei der Musterbank fehlt – sonst ginge die Summe womöglich über
+    # 2.000 €; der Auftrag bei der Bausparkasse bleibt
+    assert (muster["vorschlag"], bauspar["vorschlag"], beispiel["vorschlag"]) == (650, 400, 50)
+    assert bauspar["vertrag_offen"] and bauspar["aktion"] == "passt – behalten, die Zinsen aus dem Vertrag sind nicht bekannt"
+    assert [s["art"] for s in paar["schritte"]] == ["nachsehen", "neu", "passt"]
+    assert "Online-Banking" in paar["schritte"][0]["text"] and "so lassen" in paar["schritte"][2]["text"]
+    assert paar["plan_text"].startswith("Erst bei Musterbank nachsehen") and "1.100 € von 2.000 €" in paar["plan_text"]
+    assert fs.kontext(erg)["inhaber"][0]["so_verteilen"][0].startswith("Musterbank: Nachsehen")
+    # zusammen zu viel: der größte Überschuss wird nur so weit wie nötig gesenkt, der Bauspar-Auftrag bleibt
+    erg = _auswerten(eintraege={"muster_bausparkasse": {"bank": "Muster Bausparkasse", "betrag": 400.0,
+                                                        "fuer": "gemeinsam"},
+                                "musterbank": {"bank": "Musterbank", "betrag": 2000.0, "fuer": "gemeinsam"}},
+                     vertraege=vertraege)
+    paar, muster = _topf(erg, "paar", "musterbank")
+    _, bauspar = _topf(erg, "paar", "muster")
+    _, beispiel = _topf(erg, "paar", "beispielbank")
+    assert (muster["vorschlag"], bauspar["vorschlag"], beispiel["vorschlag"]) == (1550, 400, 50)
+    assert muster["aktion"] == "senken auf 1.550 €" and paar["vorschlag_summe"] == 2000
+    assert [s["art"] for s in paar["schritte"]] == ["neu", "senken", "passt"]
 
 
 def test_person_nicht_beruecksichtigt():

@@ -543,6 +543,7 @@ def auswerten(vertraege: list[dict[str, Any]], eintraege: dict[str, Any] | None,
         i["erwartet"] = round(sum(t["erwartet"] for t in ts), 2)
         i["genutzt_prozent"] = round(min(100.0, i["brutto"].get(j, 0.0) / i["grenze"] * 100), 1) if i["grenze"] else 0
         _vorschlag(i, j)
+        _schritte(i, j, heute)
         i["erstattung"] = _erstattung(i, j)
 
     pruefungen, befunde = _pruefen(inhaber, toepfe, auftraege, quelle, kapital, j, heute)
@@ -652,54 +653,183 @@ def _topf_bewerten(t: dict[str, Any], j: int, grenze_12: str) -> None:
 
 
 def _vorschlag(i: dict[str, Any], j: int) -> None:
-    """Verteilung des Pauschbetrags: je Bank erwartete Erträge plus Puffer (aufgerundet), der Rest als Reserve
-    dorthin, wo am meisten zu erwarten ist. Reicht der Pauschbetrag nicht, anteilig."""
+    """Verteilung des Pauschbetrags – mit möglichst wenig Gängen zur Bank.
+
+    Nötig ist je Bank, was dort zu erwarten ist, plus 25 % Puffer (auf 50 € aufgerundet, mindestens 50 €, sobald es
+    Erträge oder einbehaltene Steuer gibt). Bestehende Aufträge bleiben, solange der Pauschbetrag reicht; gesenkt wird
+    nur, was sonst darüber ginge – Aufträge ohne Erträge und Verträge ganz, dann der größte Überschuss nur so weit wie
+    nötig, Aufträge für Verträge mit unbekannten Zinsen zuletzt. Der Rest kommt als Reserve zu der Bank, bei der
+    ohnehin ein Auftrag geändert werden muss (die mit den
+    meisten Erträgen); muss nirgends etwas geändert werden, bleibt er frei. Liegt bei einer Bank
+    vermutlich schon ein Auftrag, der hier fehlt (Erträge ohne Steuerabzug, nichts eingetragen), bleibt der Rest offen,
+    bis er eingetragen ist – sonst könnte die Summe über den Pauschbetrag gehen. Reicht er nicht, anteilig.
+    """
     ts = i["banken"]
+    g = i["grenze"]
     bedarf: dict[str, int] = {}
     for t in ts:
         basis = max(t["erwartet"], t["erwartet_jahr"])
         steuer = t["steuer"].get(j, 0.0) > 0.004 or t["steuer"].get(j - 1, 0.0) > 0.004
         bedarf[t["bank"]] = 0 if basis <= 0.005 and not steuer else max(MINDEST, _aufrunden(basis * PUFFER))
-    summe = sum(bedarf.values())
-    vorschlag = dict(bedarf)
-    i["ueber_grenze"] = summe > i["grenze"]
+    summe_bedarf = sum(bedarf.values())
+    i["ueber_grenze"] = summe_bedarf > g
+    vorschlag = {t["bank"]: max(bedarf[t["bank"]], int(round(t["auftrag"]))) for t in ts}
+    nachsehen = {t["bank"] for t in ts if t["status"] == "ohne_auftrag" and not t["auftrag"]}
     reserve_bei = None
-    if summe > i["grenze"]:
+    if i["ueber_grenze"]:
         for k in vorschlag:
-            vorschlag[k] = int(math.floor(bedarf[k] * i["grenze"] / summe / 10) * 10)
+            vorschlag[k] = int(math.floor(bedarf[k] * g / summe_bedarf / 10) * 10)
         groesste = max(vorschlag, key=lambda k: bedarf[k])
-        vorschlag[groesste] += i["grenze"] - sum(vorschlag.values())
-    elif summe:
-        kandidaten = [t for t in ts if bedarf[t["bank"]]]
-        ziel = max(kandidaten, key=lambda t: (max(t["erwartet"], t["erwartet_jahr"]), t["auftrag"]))
-        reserve_bei = ziel["bank"]
-        vorschlag[ziel["bank"]] += i["grenze"] - summe
-    elif any(t["auftrag"] for t in ts):
-        vorschlag = {t["bank"]: int(t["auftrag"]) for t in ts}
+        vorschlag[groesste] += g - sum(vorschlag.values())
+    else:
+        zuviel = sum(vorschlag.values()) - g
+
+        def stufe(t: dict[str, Any]) -> int:
+            # 0: ohne Erträge und ohne Verträge – ganz auflösen; 1: Überschuss – nur so weit wie nötig;
+            # 2: Verträge mit unbekannten Zinsen (z. B. Bausparen) – zuletzt
+            if not bedarf[t["bank"]]:
+                return 2 if t["vertraege"] else 0
+            return 1
+
+        for t in sorted(ts, key=lambda t: (stufe(t), -(vorschlag[t["bank"]] - bedarf[t["bank"]]))):
+            if zuviel <= 0:
+                break
+            k = t["bank"]
+            # senken geht nur bis zu dem Betrag, der im Jahr schon genutzt wurde
+            unten = max(bedarf[k], int(math.ceil(min(t["brutto"].get(j, 0.0), t["auftrag"]))))
+            neu = unten if stufe(t) == 0 else max(unten, vorschlag[k] - zuviel)
+            if vorschlag[k] > neu:
+                zuviel -= vorschlag[k] - neu
+                vorschlag[k] = neu
+        rest = g - sum(vorschlag.values())
+        # Reserve nur dorthin, wo der Auftrag ohnehin geändert wird (neu, erhöhen oder senken)
+        kandidaten = [t for t in ts if abs(vorschlag[t["bank"]] - t["auftrag"]) >= 0.5 and t["bank"] not in nachsehen]
+        if rest > 0 and kandidaten and not nachsehen:
+            ziel = max(kandidaten, key=lambda t: (max(t["erwartet"], t["erwartet_jahr"]), bedarf[t["bank"]]))
+            vorschlag[ziel["bank"]] += rest
+            reserve_bei = ziel["bank"]
     i["reserve_bei"] = reserve_bei
     i["vorschlag_summe"] = sum(vorschlag.values())
+    i["nachsehen"] = [t["bank_name"] for t in ts if t["bank"] in nachsehen]
     for t in ts:
         v = vorschlag.get(t["bank"], 0)
         t["bedarf"] = bedarf.get(t["bank"], 0)
         t["vorschlag"] = v
         t["differenz"] = round(v - t["auftrag"], 2)
-        t["reserve"] = t["bank"] == reserve_bei and i["grenze"] - summe > 0
+        t["reserve"] = t["bank"] == reserve_bei
+        t["vertrag_offen"] = bool(t["vertraege"]) and not t["vertrag_bekannt"]
+        genutzt = min(t["brutto"].get(j, 0.0), t["auftrag"])
         if not v and not t["auftrag"]:
-            t["aktion"] = "kein Auftrag nötig"
-        elif not t["auftrag"] and t["status"] == "ohne_auftrag":
-            t["aktion"] = f"vorhandenen Auftrag eintragen – Vorschlag {eur(v, 0)}"
+            t["schritt"], t["aktion"] = "keiner", "kein Auftrag nötig"
+        elif t["bank"] in nachsehen:
+            t["schritt"] = "nachsehen"
+            t["aktion"] = f"nachsehen und eintragen – dort liegt vermutlich schon ein Auftrag (nötig: mindestens {eur(v, 0)})"
+        elif t["status"] == "steuer_trotz_auftrag":
+            t["schritt"] = "pruefen"
+            t["aktion"] = "Auftrag bei der Bank prüfen" + (f" – danach {eur(v, 0)}" if abs(t["differenz"]) >= 1 else "")
         elif not t["auftrag"]:
-            t["aktion"] = f"neu erteilen: {eur(v, 0)}"
+            t["schritt"], t["aktion"] = "neu", f"neu erteilen: {eur(v, 0)}"
         elif abs(t["differenz"]) < 1:
-            t["aktion"] = "passt"
-        elif t["differenz"] > 0 and t["reserve"] and t["auftrag"] >= t["bedarf"]:
-            t["aktion"] = f"passt – den Rest des Pauschbetrags hier als Reserve (bis {eur(v, 0)}) eintragen"
+            t["schritt"] = "passt"
+            t["aktion"] = ("passt – behalten, die Zinsen aus dem Vertrag sind nicht bekannt"
+                           if t["vertrag_offen"] and not t["bedarf"] else
+                           "passt – zurzeit ohne Erträge, kann bleiben" if not t["bedarf"] else "passt")
         elif t["differenz"] > 0:
-            t["aktion"] = f"erhöhen auf {eur(v, 0)}"
+            t["schritt"], t["aktion"] = "erhoehen", f"erhöhen auf {eur(v, 0)}"
         else:
-            # senken geht nur bis zu dem Betrag, der im Jahr schon genutzt wurde
-            genutzt = min(t["brutto"].get(j, 0.0), t["auftrag"])
-            t["aktion"] = f"senken auf {eur(max(v, math.ceil(genutzt)), 0)}"
+            t["schritt"], t["aktion"] = "senken", f"senken auf {eur(max(v, math.ceil(genutzt)), 0)}"
+
+
+_SCHRITT_RANG = {"nachsehen": 0, "neu": 1, "erhoehen": 1, "pruefen": 2, "senken": 3, "passt": 4}
+
+
+def _wer(i: dict[str, Any]) -> str:
+    """Wer den Auftrag erteilt und unterschreibt."""
+    if i["id"] == "paar":
+        return ("Gemeinsamer Auftrag: ihr unterschreibt beide, mit beiden Steuer-IDs – er gilt für gemeinsame Konten und "
+                "für Konten nur eines von euch.")
+    if i["id"] == "haushalt":
+        return "Auftrag mit der eigenen Steuer-ID."
+    return (f"Auftrag auf {i['name']}, mit der Steuer-ID von {i['name']} – bei Minderjährigen unterschreiben die "
+            "Eltern.")
+
+
+def _naechste_gutschrift(t: dict[str, Any], j: int, heute: str) -> str | None:
+    """Wann im Rest des Jahres wieder Erträge kommen – nach den Gutschriften des Vorjahres (ohne leere Konten)."""
+    md = heute[5:10]
+    leer = set(t.get("leere_konten") or [])
+    kommend = sorted(p["datum"][5:10] for p in t["posten"] if p["art"] in ERTRAGSARTEN
+                     and p["datum"][:4] == str(j - 1) and p["datum"][5:10] >= md and p["konto"] not in leer)
+    return f"{kommend[0][3:5]}.{kommend[0][:2]}." if kommend else None
+
+
+def _schritte(i: dict[str, Any], j: int, heute: str) -> None:
+    """„So verteilen“: was bei welcher Bank zu tun ist, in der Reihenfolge, in der es zu tun ist."""
+    g = i["grenze"]
+    aus: list[dict[str, Any]] = []
+    for t in i["banken"]:
+        s = t["schritt"]
+        if s == "keiner":
+            continue
+        a, v = t["auftrag"], t["vorschlag"]
+        steuer_jetzt = t["steuer"].get(j, 0.0) > 0.004
+        steuer = steuer_jetzt or t["steuer"].get(j - 1, 0.0) > 0.004
+        termin = _naechste_gutschrift(t, j, heute) if s in ("neu", "erhoehen") else None
+        if s == "nachsehen":
+            br = _jahre_text(t["brutto"], [j - 1, j])
+            # die einzige Bank mit Erträgen bekommt gleich den ganzen freien Rest
+            andere = [x for x in i["banken"] if x is not t]
+            einzig = not any(x["bedarf"] for x in andere)
+            sonst = (f"einen über {eur(g - sum(x['vorschlag'] for x in andere), 0)} erteilen" if einzig else
+                     f"einen über mindestens {eur(v, 0)} erteilen")
+            text = (f"Nachsehen, welcher Freistellungsauftrag dort schon liegt: Die Erträge ({br}) kommen ohne "
+                    "Steuerabzug an – also gibt es vermutlich einen. Den Betrag zeigt das Online-Banking (meist "
+                    f"„Service“ oder „Steuern“ → „Freistellungsauftrag“); hier eintragen. Liegt keiner vor: {sonst}.")
+        elif s in ("neu", "erhoehen"):
+            text = (f"Freistellungsauftrag über {eur(v, 0)} erteilen." if s == "neu" else
+                    f"Auftrag von {eur(a, 0)} auf {eur(v, 0)} erhöhen.")
+            if t["reserve"] and v > t["bedarf"]:
+                text += f" Nötig wären {eur(t['bedarf'], 0)}, der Rest ist Reserve für mehr Erträge."
+            if termin:
+                text += f" Möglichst vor der nächsten Gutschrift (um den {termin})."
+            if steuer_jetzt:
+                text += (f" Noch {j} erteilt, gilt er fürs ganze Jahr – die Bank erstattet die schon einbehaltene "
+                         f"Steuer (nachträglich geht das bis 31.01.{j + 1}).")
+            elif termin:
+                text += f" Klappt das nicht mehr: für {j} geht es nachträglich bis 31.01.{j + 1}, die Bank erstattet dann."
+        elif s == "pruefen":
+            text = (f"Trotz Auftrag über {eur(a, 0)} wurde Steuer einbehalten – bei der Bank klären, ob er gilt (Name, "
+                    "Steuer-ID, seit Jahresanfang).")
+        elif s == "senken":
+            text = f"Auftrag von {eur(a, 0)} auf {eur(v, 0)} senken – sonst ginge die Summe über {eur(g, 0)}."
+        elif t["vertrag_offen"] and not t["bedarf"]:
+            namen = _liste([str(x.get("name") or "Vertrag") for x in t["vertraege"]])
+            text = (f"{eur(a, 0)} – so lassen. Zinsen aus {namen} sind hier nicht bekannt (Guthaben oder Zins fehlen "
+                    "im Vertrag); der Jahreskontoauszug zeigt, ob welche kommen.")
+        elif not t["bedarf"]:
+            text = f"{eur(a, 0)} – zurzeit ohne Erträge; kann bleiben, solange der Pauschbetrag reicht."
+        else:
+            text = f"{eur(a, 0)} – passt, nichts zu tun."
+        aus.append({"bank": t["bank_name"], "art": s, "jetzt": a, "ziel": v, "text": text,
+                    "dringend": s in ("neu", "erhoehen", "pruefen") and (steuer or bool(termin))})
+    aus.sort(key=lambda x: (_SCHRITT_RANG.get(x["art"], 9), not x["dringend"]))
+    i["schritte"] = aus
+    i["wer"] = _wer(i)
+    frei = max(0, g - i["vorschlag_summe"])
+    if not aus:
+        i["plan_text"] = "Keine Erträge bekannt – zurzeit ist kein Auftrag nötig."
+    elif i["nachsehen"]:
+        i["plan_text"] = (f"Erst bei {_liste(i['nachsehen'])} nachsehen und den Betrag eintragen – danach rechnet die "
+                          f"Karte die Verteilung neu. Bis dahin sind {eur(i['vorschlag_summe'], 0)} von {eur(g, 0)} "
+                          "verplant.")
+    elif i["ueber_grenze"]:
+        i["plan_text"] = (f"Die erwarteten Erträge liegen über {eur(g, 0)} – verteilt ist der ganze Pauschbetrag, "
+                          "anteilig nach den Erträgen; was darüber liegt, wird versteuert.")
+    else:
+        i["plan_text"] = (f"Danach: {eur(i['vorschlag_summe'], 0)} von {eur(g, 0)} verteilt"
+                          + (f" – {eur(frei, 0)} bleiben frei. Das ist in Ordnung: Was frei bleibt, geht nicht "
+                             "verloren, einbehaltene Steuer gibt es dann über die Steuererklärung zurück."
+                             if frei > 0 else "."))
 
 
 def _erstattung(i: dict[str, Any], j: int) -> list[dict[str, Any]]:
@@ -758,7 +888,8 @@ def _inhaber_aus(i: dict[str, Any], j: int) -> dict[str, Any]:
             "manuell": {str(k): v for k, v in sorted(t["manuell"].items())},
             "erwartet": t["erwartet"], "erwartet_jahr": t["erwartet_jahr"], "erwartet_grund": t["erwartet_grund"],
             "status": t["status"], "bedarf": t["bedarf"], "vorschlag": t["vorschlag"], "differenz": t["differenz"],
-            "reserve": t["reserve"], "aktion": t["aktion"], "vertraege": t["vertraege"],
+            "reserve": t["reserve"], "aktion": t["aktion"], "schritt": t["schritt"], "vertrag_offen": t["vertrag_offen"],
+            "vertraege": t["vertraege"],
             "konten": [{"konto": k["konto"], "kontostand": k.get("kontostand"), "bis": k.get("bis"),
                         "brutto": {str(a): b for a, b in sorted(k["brutto"].items())},
                         "steuer": {str(a): b for a, b in sorted(k["steuer"].items())}, "leer": _leer(k)}
@@ -773,6 +904,7 @@ def _inhaber_aus(i: dict[str, Any], j: int) -> dict[str, Any]:
             "erwartet_jahr": i["erwartet_jahr"], "genutzt_prozent": i["genutzt_prozent"],
             "bewertung": i["bewertung"], "bewertung_text": i["bewertung_text"], "vorschlag_summe": i["vorschlag_summe"],
             "reserve_bei": i["reserve_bei"], "ueber_grenze": i["ueber_grenze"], "erstattung": i["erstattung"],
+            "nachsehen": i["nachsehen"], "schritte": i["schritte"], "wer": i["wer"], "plan_text": i["plan_text"],
             "banken": banken}
 
 
@@ -1188,6 +1320,7 @@ def kontext(fs: dict[str, Any] | None) -> dict[str, Any]:
         "inhaber": [{"name": i["name"], "art": i["art"], "grenze": i["grenze"], "summe_auftraege": i["summe"],
                      "ertraege": i["brutto"], "steuer_einbehalten": i["steuer"], "erwartet_12_monate": i["erwartet"],
                      "erstattung": i["erstattung"],
+                     "so_verteilen": [f"{s['bank']}: {s['text']}" for s in i.get("schritte") or []],
                      "banken": [{"bank": b["bank_name"], "auftrag": b["auftrag"], "ertraege": b["brutto"],
                                  "steuer": b["steuer"], "erwartet": b["erwartet"], "vorschlag": b["vorschlag"],
                                  "status": b["status"], "konten": [k["konto"] for k in b["konten"]]}
