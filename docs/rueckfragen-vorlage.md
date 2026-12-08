@@ -1,7 +1,9 @@
 # Rückfragen an Claude – Ergänzung der geplanten Claude-Aufgabe
 
 Rückfragen aus „peBs Versicherungen & Verträge“ (zu einem Befund, einem Vertrag, einem Dokument, einem Eintrag im
-Tab „Wissen“, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen oder allgemein) beantwortet die
+Tab „Wissen“, einer Frist, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen oder allgemein;
+zu einer Frist liefert `offene_auftraege` die Frist mit dem Vertrag bzw. den Zahlen zu Steuer, Freistellungsaufträgen
+oder Krypto – „bezug und allem dazu“ in der Anweisung deckt das ab) beantwortet die
 geplante Claude-Aufgabe des **peBs Assistenten** – dieselbe, die dort die Dokumente auswertet und dessen eigene
 Rückfragen beantwortet (Vorlage: `docs/auswertung-vorlage.md` im Repository peBs-Assistent). Eine eigene Aufgabe oder
 ein eigener Token ist nicht nötig:

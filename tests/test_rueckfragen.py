@@ -343,6 +343,58 @@ def test_dokument_und_wissen():
     assert [x["antwort"] for x in k["frueher"]] == ["Ja."]
 
 
+def test_fristen():
+    ergebnis = copy.deepcopy(ERGEBNIS)
+    ergebnis["vertraege"].append({"id": "krypto", "name": "Bitcoin", "sparten": ["krypto"], "status": "aktiv",
+                                  "verlauf": [{"datum": "2025-12-01", "beitrag": 100.0}]})
+    ergebnis["freistellung"] = None
+    ergebnis["steuern"] = {"jahr": 2026, "veranlagung": "zusammen",
+                           "aufgaben": [{"was": "Vorsorgeaufwand", "wo": "Anlage Vorsorgeaufwand", "betrag": 650.0}],
+                           "fristen": [{"datum": "2027-07-31", "titel": "Steuererklärung 2026 abgeben"}]}
+    ergebnis["diagramme"]["fristen"] = [
+        {"id": "kuendigung:v_rs", "datum": "2027-01-01", "titel": "Kündigungsfrist: Rechtsschutz",
+         "text": "Letzter Tag …", "vertrag": "v_rs", "art": "kuendigung", "wichtig": True},
+        {"id": "krypto:2027-02-03:abc", "datum": "2027-02-03", "titel": "BTC-Kauf wird steuerfrei",
+         "text": "0.001 BTC …", "vertrag": None, "art": "krypto", "wichtig": False, "q": "krypto_steuer"},
+        {"id": "steuer:2026-12-31:def", "datum": "2026-12-31", "titel": "Freistellungsaufträge für 2027 prüfen",
+         "text": "…", "vertrag": None, "art": "steuer", "wichtig": True, "q": "fsa"},
+        {"id": "steuer:2027-07-31:123", "datum": "2027-07-31", "titel": "Steuererklärung 2026 abgeben",
+         "text": "…", "vertrag": None, "art": "steuer", "wichtig": True, "q": "frist"},
+    ]
+    assert rf.bezug_aus(None, None, None, None, None, "kuendigung:v_rs") == {"art": "frist", "id": "kuendigung:v_rs"}
+    assert rf.bezug_aus(None, None, "fristen") == {"art": "thema", "id": "fristen"}
+    assert rf.bezug_schluessel({"art": "frist", "id": "kuendigung:v_rs"}) == "frist:kuendigung:v_rs"
+    assert rf.bezug_titel({"art": "frist", "id": "kuendigung:v_rs"}, ergebnis) == \
+        "Kündigungsfrist: Rechtsschutz (01.01.2027)"
+    assert rf.bezug_titel({"art": "frist", "id": "weg"}, ergebnis) == ""
+    assert rf.bezug_titel({"art": "thema", "id": "fristen"}, ergebnis) == "Fristen"
+
+    # Frist eines Vertrags: die Frist, der Vertrag mit allem und seine Befunde
+    k = rf.frage_kontext(_a("v1", bezug={"art": "frist", "id": "kuendigung:v_rs"}), ergebnis, [])
+    assert k["frist"] == {"id": "kuendigung:v_rs", "datum": "2027-01-01", "titel": "Kündigungsfrist: Rechtsschutz",
+                          "text": "Letzter Tag …", "art": "Kündigungsfrist", "wichtig": True,
+                          "vertrag": "Rechtsschutz"}
+    assert [v["id"] for v in k["vertraege"]] == ["v_rs"]
+    assert [b["id"] for b in k["befunde_zum_vertrag"]] == ["teuer:v_rs"]
+    # Krypto: der Krypto-Vertrag (Kaufposten); Freistellungsaufträge: deren Auswertung; Steuer: Kurzfassung
+    k = rf.frage_kontext(_a("v2", bezug={"art": "frist", "id": "krypto:2027-02-03:abc"}), ergebnis, [])
+    assert k["frist"]["art"] == "Krypto steuerfrei" and [v["id"] for v in k["vertraege"]] == ["krypto"]
+    k = rf.frage_kontext(_a("v3", bezug={"art": "frist", "id": "steuer:2026-12-31:def"}), ergebnis, [])
+    assert "freistellung" in k and k["vertraege"] == [] and "steuern" not in k
+    k = rf.frage_kontext(_a("v4", bezug={"art": "frist", "id": "steuer:2027-07-31:123"}), ergebnis, [])
+    assert k["steuern"]["jahr"] == 2026 and k["steuern"]["aufgaben"][0]["was"] == "Vorsorgeaufwand"
+    # Frist nicht mehr da: Hinweis und die Übersicht
+    k = rf.frage_kontext(_a("v5", bezug={"art": "frist", "id": "weg"}), ergebnis, [])
+    assert "nicht mehr" in k["hinweis"] and "frist" not in k and "uebersicht" in k
+    # Thema Fristen: alle Fristen kurz und die Übersicht
+    k = rf.frage_kontext(_a("v6", bezug={"art": "thema", "id": "fristen"}), ergebnis, [])
+    assert k["thema"] == "Fristen" and [f["id"] for f in k["fristen"]][0] == "kuendigung:v_rs"
+    assert k["fristen"][0]["vertrag"] == "Rechtsschutz" and "uebersicht" in k
+    # frühere Antworten zur selben Frist
+    frueher = _a("v0", bezug={"art": "frist", "id": "kuendigung:v_rs"}, status="beantwortet", antwort="Bis 1.1.")
+    k = rf.frage_kontext(_a("v7", bezug={"art": "frist", "id": "kuendigung:v_rs"}), ergebnis, [frueher])
+    assert [x["antwort"] for x in k["frueher"]] == ["Bis 1.1."]
+
 def test_text_und_zaehler():
     assert rf.mehrzeilig("  a\r\n\r\n\r\n b \x07") == "a\n\nb"
     assert rf.text_kuerzen("x" * 100, 10, 10) == ("x" * 100, False)

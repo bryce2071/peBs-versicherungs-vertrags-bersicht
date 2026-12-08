@@ -195,7 +195,8 @@
       "options": {
         "freistellung": "Freistellungsaufträge",
         "dokumente": "Dokumente",
-        "wissen": "Wissen"
+        "wissen": "Wissen",
+        "fristen": "Fristen"
       }
     }
   },
@@ -530,7 +531,7 @@
     },
     "auftrag": {
       "name": "Rückfrage an Claude",
-      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag, einem Dokument, einem Eintrag im Tab „Wissen“, einem Thema oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen, eine aus der Antwort angelegte Aufgabe merken.",
+      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag, einem Dokument, einem Eintrag im Tab „Wissen“, einer Frist, einem Thema oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen, eine aus der Antwort angelegte Aufgabe merken.",
       "fields": {
         "aktion": {
           "name": "Aktion",
@@ -551,6 +552,10 @@
         "wissen": {
           "name": "Wissen",
           "description": "Kennung eines Eintrags im Tab „Wissen“ (z. B. tagesgeld)."
+        },
+        "frist": {
+          "name": "Frist",
+          "description": "Kennung einer Frist aus dem Tab „Fristen“ (z. B. kuendigung:v_…)."
         },
         "thema": {
           "name": "Thema",
