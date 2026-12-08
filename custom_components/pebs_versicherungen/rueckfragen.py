@@ -32,9 +32,10 @@ ANTWORT_TEXT = {"gewollt": "Ist so gewollt", "geaendert": "Habe ich geändert", 
 STATUS_TEXT = {"aktiv": "aktiv", "beitragsfrei": "beitragsfrei", "gekuendigt": "gekündigt", "beendet": "beendet",
                "unklar": "unklar"}
 # Themen für Rückfragen ohne Befund oder Vertrag (je ein Tab in der Karte)
-THEMEN = {"freistellung": "Freistellungsaufträge", "dokumente": "Dokumente", "wissen": "Wissen", "fristen": "Fristen"}
+THEMEN = {"freistellung": "Freistellungsaufträge", "dokumente": "Dokumente", "wissen": "Wissen", "fristen": "Fristen",
+          "steuern": "Steuern"}
 # Worauf sich eine Rückfrage beziehen kann (sonst: allgemein)
-BEZUG_ARTEN = ("befund", "vertrag", "dokument", "wissen", "frist", "thema")
+BEZUG_ARTEN = ("befund", "vertrag", "dokument", "wissen", "frist", "steuer", "thema")
 # Arten der Fristen (wie die Legende im Tab „Fristen“)
 FRIST_ARTEN = {"kuendigung": "Kündigungsfrist", "sonderkuendigung": "Sonderkündigung", "beitrag": "neuer Beitrag",
                "ablauf": "Ablauf", "steuer": "Steuer", "krypto": "Krypto steuerfrei"}
@@ -220,12 +221,13 @@ def starts_stunde(starts: Any, jetzt: dt.datetime) -> list[str]:
 # ---------------------------------------------------------------- Rückfragen: Bezug, Zustand, Aufräumen
 
 def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None, dokument: Any = None,
-              wissen_id: Any = None, frist_id: Any = None) -> dict[str, str]:
+              wissen_id: Any = None, frist_id: Any = None, steuer_id: Any = None) -> dict[str, str]:
     """Worauf sich eine Rückfrage bezieht: Befund, Vertrag, Dokument (Schlüssel wie „paperless:123“), Eintrag im Tab
-    „Wissen“, Frist (Kennung aus dem Tab „Fristen“), Thema (Freistellungsaufträge, Dokumente, Wissen, Fristen) oder
-    allgemein."""
+    „Wissen“, Frist (Kennung aus dem Tab „Fristen“), Aufgabe für die Steuererklärung (ihr Titel „was“ aus dem Tab
+    „Steuern“), Thema (Freistellungsaufträge, Dokumente, Wissen, Fristen, Steuern) oder allgemein."""
     b, v, t = text(befund_id, 200), text(vertrag_id, 120), text(thema, 40)
     d, w, f = text(dokument, 400), text(wissen_id, 60), text(frist_id, 200)
+    s = text(steuer_id, 200)
     if b:
         return {"art": "befund", "id": b}
     if v:
@@ -236,6 +238,8 @@ def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None, dokument: Any 
         return {"art": "wissen", "id": w}
     if f:
         return {"art": "frist", "id": f}
+    if s:
+        return {"art": "steuer", "id": s}
     if t in THEMEN:
         return {"art": "thema", "id": t}
     return {"art": "allgemein", "id": ""}
@@ -690,6 +694,17 @@ def frist_kontext(f: dict[str, Any], ergebnis: dict[str, Any]) -> dict[str, Any]
     return k
 
 
+def steuer_finden(ergebnis: dict[str, Any], kennung: Any) -> dict[str, Any] | None:
+    """Eine Aufgabe für die Steuererklärung aus dem Tab „Steuern“ – Kennung ist ihr Titel („was“)."""
+    k = str(kennung or "")
+    return next((a for a in (ergebnis.get("steuern") or {}).get("aufgaben") or [] if a.get("was") == k), None) if k else None
+
+
+def steuer_kontext(a: dict[str, Any]) -> dict[str, Any]:
+    """Eine Aufgabe für die Steuererklärung: was, wo, wann, warum, Betrag und Positionen."""
+    return {x: a[x] for x in ("was", "wo", "wann", "warum", "betrag", "positionen") if not _leer(a.get(x))}
+
+
 def steuern_kurz(ergebnis: dict[str, Any]) -> dict[str, Any]:
     """Für Fristen zur Steuer: Jahr, Veranlagung und was in die Steuererklärung gehört (wie im Tab „Steuern“)."""
     st = ergebnis.get("steuern") or {}
@@ -717,6 +732,9 @@ def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
     if bezug.get("art") == "frist":
         f = frist_finden(ergebnis, bezug.get("id"))
         return text(f"{f['titel']} ({_de(f['datum'])})", 160) if f else ""
+    if bezug.get("art") == "steuer":
+        a = steuer_finden(ergebnis, bezug.get("id"))
+        return text(f"Steuererklärung: {a['was']}", 160) if a else ""
     if bezug.get("art") == "thema":
         return THEMEN.get(str(bezug.get("id") or ""), "")
     return "Allgemeine Frage"
@@ -756,6 +774,17 @@ def frage_kontext(a: dict[str, Any], ergebnis: dict[str, Any], auftraege: list[d
         elif bezug.get("id") == "fristen":
             k["fristen"] = [frist_kontext(f, ergebnis) for f in fristen_liste(ergebnis)]
             k["uebersicht"] = uebersicht_kontext(ergebnis)
+        elif bezug.get("id") == "steuern":
+            k["steuern"] = steuern_kurz(ergebnis)
+            k["uebersicht"] = uebersicht_kontext(ergebnis)
+    elif bezug.get("art") == "steuer":
+        a = steuer_finden(ergebnis, bezug.get("id") or "")
+        k["steuern"] = steuern_kurz(ergebnis)  # Jahr, Veranlagung und die anderen Aufgaben dazu
+        if a is None:
+            k["hinweis"] = "Diese Aufgabe steht nicht mehr im Tab „Steuern“ (erledigt oder geändert)."
+        else:
+            k["steuer"] = steuer_kontext(a)
+            vids = [v for v in a.get("vertraege") or [] if v in vertraege]
     elif bezug.get("art") == "frist":
         f = frist_finden(ergebnis, bezug.get("id") or "")
         if f is None:

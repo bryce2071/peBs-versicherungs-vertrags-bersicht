@@ -97,7 +97,7 @@ SCHEMA_AUFTRAG = vol.Schema({
     vol.Optional("aktion", default="neu"): vol.In(AUFTRAG_AKTIONEN),
     vol.Optional("befund_id"): cv.string, vol.Optional("vertrag_id"): cv.string, vol.Optional("text"): cv.string,
     vol.Optional("thema"): vol.In(tuple(THEMEN)),
-    vol.Optional("dokument"): cv.string, vol.Optional("wissen"): cv.string, vol.Optional("frist"): cv.string,
+    vol.Optional("dokument"): cv.string, vol.Optional("wissen"): cv.string, vol.Optional("frist"): cv.string, vol.Optional("steuer"): cv.string,
     vol.Optional("wann", default="sofort"): cv.string,
     vol.Optional("stunden"): vol.All(vol.Coerce(float), vol.Range(min=0, max=48)),
     vol.Optional("auftrag"): cv.string, vol.Optional("vorschlag"): vol.Coerce(int),

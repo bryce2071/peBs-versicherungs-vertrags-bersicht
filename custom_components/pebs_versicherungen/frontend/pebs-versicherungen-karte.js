@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.18.1";
+const VERSION = "1.19.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -108,9 +108,11 @@ const RF_PLATZHALTER = {
   wissen: "z. B. „Was bedeutet das für unsere Verträge und Konten?“",
   frist: "z. B. „Lohnt sich die Kündigung zu diesem Termin, und was muss ich bis dahin tun?“",
   "thema:fristen": "z. B. „Welche Fristen der nächsten drei Monate sind wirklich wichtig – und was ist jeweils zu tun?“",
+  steuer: "z. B. „Was genau trage ich hier ein, und welche Belege brauche ich dafür?“",
+  "thema:steuern": "z. B. „Was ist für die Steuererklärung noch offen – und was davon bringt am meisten?“",
 };
 // Themen für Rückfragen und der Tab, in dem sie stehen
-const RF_THEMEN = { freistellung: ["Freistellungsaufträge", "freistellung"], dokumente: ["Dokumente", "dokumente"], wissen: ["Wissen", "wissen"], fristen: ["Fristen", "fristen"] };
+const RF_THEMEN = { freistellung: ["Freistellungsaufträge", "freistellung"], dokumente: ["Dokumente", "dokumente"], wissen: ["Wissen", "wissen"], fristen: ["Fristen", "fristen"], steuern: ["Steuern", "steuern"] };
 // Fristen: Art wie in der Legende; als Aufgabe wird das Datum zur Frist der Aufgabe (bis dahin erledigen) bzw. zum
 // Termin (ab dann möglich oder wirksam: neuer Beitrag, Ablauf, Krypto steuerfrei)
 const FRIST_ART = { kuendigung: "Kündigungsfrist", sonderkuendigung: "Sonderkündigung", beitrag: "neuer Beitrag", ablauf: "Ablauf", steuer: "Steuer", krypto: "Krypto steuerfrei" };
@@ -1580,7 +1582,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Verträge entstehen von selbst aus den Dokumenten in Paperless-ngx und Synology Drive – Policen, Nachträge, Beitragsrechnungen, Übersichten wie „My AXA“ –, dazu Krypto aus der Coinbase-Integration und den Kaufbestätigungen per Mail. Gleiche Vertragsnummer heißt gleicher Vertrag; eigene Angaben gehen immer vor.",
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
-      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, einer Aufgabe für die Steuererklärung, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen, der Steuererklärung oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
       "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage, jedem Dokument (Titel, Datum, Verträge, Link), jedem Eintrag unter „Wissen“ (Text mit Quelle) und jeder Frist (als Aufgabe gleich mit ihrem Datum) – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
       "<b>Versicherte Personen:</b> Aufgeklappt steht über den Tarifen, wer versichert ist – mit Geburtsdatum und Alter, den eigenen Tarifen (bei Kranken- und Pflegezusatz aus dem Nachtrag der jeweiligen Person) und wer Versicherungsnehmer ist, dazu das Dokument mit Datum. Erkannt wird „Versicherte Person: …“ in Police, Nachtrag oder Beitragsrechnung; Personen aus Home Assistant werden über den Vornamen verknüpft (mit ihrem Bild). Stimmt etwas nicht, unter „Angaben korrigieren“ die Personen ändern.",
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
@@ -1616,7 +1618,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
-        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
+        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
         "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
@@ -1639,7 +1641,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       steuern: [
         "Was gehört wo in die Steuererklärung – Vorsorgeaufwand, Anlage KAP und SO, Altverträge, Betriebsrente, Wohnungsbauprämie –, wann und warum, dazu die Abgabefristen.",
         "Freistellungsaufträge haben einen eigenen Tab – hier steht nur die Kurzfassung.",
-        "Unter jeder Aufgabe für die Steuererklärung: <b>Kopieren</b>, <b>Teilen</b> (z. B. an den Steuerberater) und <b>Als Aufgabe</b> – mit Wo, Wann, Warum, Betrag, Positionen und Quelle, Tags #Versicherungen und #Steuern.",
+        "Unter jeder Aufgabe für die Steuererklärung: <b>Kopieren</b>, <b>Teilen</b> (z. B. an den Steuerberater) und <b>Als Aufgabe</b> – mit Wo, Wann, Warum, Betrag, Positionen und Quelle, Tags #Versicherungen und #Steuern – und <b>Frage an Claude</b>: Claude bekommt die Aufgabe mit Betrag und Positionen, die übrigen Aufgaben und die Verträge dazu; die Antwort steht darunter (und in der Prüfung). Über den Aufgaben eine Frage zu allem für die Steuererklärung zusammen.",
       ],
       freistellung: [
         "<b>Töpfe:</b> Ein Ehepaar hat zusammen 2.000 € Sparer-Pauschbetrag, jedes Kind eigene 1.000 €. Wer zu wem gehört, erkennt die Karte an den Kontonamen („Giro Max Erika“, „Sparbuch Lena“) – unten unter „Personen zuordnen“ lässt sich das ändern.",
@@ -1832,7 +1834,7 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   /* Dokument, Wissen-Eintrag oder Frist (aus den Rückfragen in der Prüfung): Tab öffnen, bündig oben, kurz hervorgehoben */
   _zuEintrag(art, id) {
-    this._tab = { dokument: "dokumente", wissen: "wissen", frist: "fristen" }[art] || "pruefung";
+    this._tab = { dokument: "dokumente", wissen: "wissen", frist: "fristen", steuer: "steuern" }[art] || "pruefung";
     this._zielEintrag = { key: `${art}:${id}`, bis: Date.now() + 2600 };
     this._render();
     const ziel = [...this.shadowRoot.querySelectorAll("[data-eintrag]")].find((x) => x.dataset.eintrag === `${art}:${id}`);
@@ -1879,7 +1881,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
   }
 
-  _bezugKey(bezug) { return ["befund", "vertrag", "dokument", "wissen", "frist", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
+  _bezugKey(bezug) { return ["befund", "vertrag", "dokument", "wissen", "frist", "steuer", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
 
   _auftraege() { return (this._d?.rueckfragen || {}).auftraege || []; }
 
@@ -1905,6 +1907,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (bezug.art === "dokument") daten.dokument = bezug.id;
     if (bezug.art === "wissen") daten.wissen = bezug.id;
     if (bezug.art === "frist") daten.frist = bezug.id;
+    if (bezug.art === "steuer") daten.steuer = bezug.id;
     el.disabled = true;
     const r = await this._dienstAntwort("auftrag", daten);
     el.disabled = false;
@@ -1955,11 +1958,11 @@ class PebsVersicherungenKarte extends HTMLElement {
       const [name, tab] = RF_THEMEN[bezug.id] || [bezug.id, "pruefung"];
       return `Zu <a data-tab="${tab}">${esc(bezug.titel || name)}</a>`;
     }
-    if (bezug.art === "dokument" || bezug.art === "wissen" || bezug.art === "frist") {
+    if (bezug.art === "dokument" || bezug.art === "wissen" || bezug.art === "frist" || bezug.art === "steuer") {
       const e = this._eintrag(bezug.art, bezug.id);
-      const was = { dokument: "Zum Dokument", wissen: "Zu", frist: "Zur Frist" }[bezug.art];
-      if (!e) return `${was} „${esc(bezug.titel || bezug.id)}“ (${{ dokument: "nicht mehr in der Liste", wissen: "nicht mehr im Tab Wissen", frist: "nicht mehr im Tab Fristen" }[bezug.art]})`;
-      const titel = bezug.art === "frist" ? `${e.titel} (${datum(e.datum)})` : e.titel;
+      const was = { dokument: "Zum Dokument", wissen: "Zu", frist: "Zur Frist", steuer: "Zur Steuererklärung:" }[bezug.art];
+      if (!e) return `${was} „${esc(bezug.titel || bezug.id)}“ (${{ dokument: "nicht mehr in der Liste", wissen: "nicht mehr im Tab Wissen", frist: "nicht mehr im Tab Fristen", steuer: "nicht mehr im Tab Steuern" }[bezug.art]})`;
+      const titel = bezug.art === "frist" ? `${e.titel} (${datum(e.datum)})` : bezug.art === "steuer" ? e.was : e.titel;
       return `${was} <a data-aktion="zu-eintrag" data-art="${bezug.art}" data-id="${esc(bezug.id)}">${esc(titel)}</a>${bezug.art === "wissen" ? " (Wissen)" : ""}`;
     }
     if (bezug.art === "vertrag") {
@@ -2047,6 +2050,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       const f = this._eintrag("frist", bezug.id);
       return { art: "Frist", titel: f ? `${f.titel} (${datum(f.datum)})` : bezug.titel || "Frist", frist: f };
     }
+    if (bezug.art === "steuer") return { art: "Steuern", titel: this._eintrag("steuer", bezug.id)?.was || bezug.titel || "Steuererklärung" };
     if (bezug.art === "thema") return { art: "Thema", titel: bezug.titel || (RF_THEMEN[bezug.id] || [bezug.id])[0] };
     return { art: "", titel: "Allgemeine Frage" };
   }
@@ -2208,6 +2212,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (art === "dokument") return (this._d?.dokumente || []).find((x) => x.schluessel === id) || null;
     if (art === "wissen") return (this._d?.anlage_wissen || []).find((x) => x.id === id) || null;
     if (art === "frist") return (this._d?.diagramme?.fristen || []).find((x) => x.id === id) || null;
+    if (art === "steuer") return (this._d?.steuern?.aufgaben || []).find((x) => x.was === id) || null;
     return null;
   }
 
@@ -3027,9 +3032,10 @@ class PebsVersicherungenKarte extends HTMLElement {
       const text = [`Wo: ${a.wo || "–"}`, `Wann: ${a.wann || "–"}`, `Warum: ${a.warum || "–"}`, a.betrag !== null && a.betrag !== undefined ? `Betrag: ${eur(a.betrag)}` : "",
         (a.positionen || []).length ? `Was genau:\n${a.positionen.map((p) => `• ${p}`).join("\n")}` : ""].filter(Boolean).join("\n");
       const wg = PebsWeitergeben.knoepfe(this, { id: `steuer:${a.was}`, titel: `Steuererklärung ${st.jahr || ""}: ${a.was}`.replace("  ", " "), aufgabe: a.was, text: [text, this._quellenZeilen(qs)].filter(Boolean).join("\n\n"), quelle: HERKUNFT, tags: ["Versicherungen", "Steuern"] });
-      return `<div class="aufgabe"><b>${esc(a.was)}</b>
+      const frage = this._frageDetails({ art: "steuer", id: a.was }, "Frage an Claude");
+      return `<div class="aufgabe${this._zielKlasse("steuer", a.was)}" data-eintrag="steuer:${esc(a.was)}"><b>${esc(a.was)}</b>
       <table class="fakten"><tr><th>Wo</th><td>${esc(a.wo)}</td></tr><tr><th>Wann</th><td>${esc(a.wann)}</td></tr><tr><th>Warum</th><td>${esc(a.warum)}</td></tr>${a.betrag !== null && a.betrag !== undefined ? `<tr><th>Betrag</th><td>${eur(a.betrag)}</td></tr>` : ""}${(a.positionen || []).length ? `<tr><th>Was genau</th><td>${a.positionen.map(esc).join("<br>")}</td></tr>` : ""}</table>
-      ${this._quellen(qs)}${wg}</div>`;
+      ${this._quellen(qs)}${wg}${this._auftraegeHtml({ art: "steuer", id: a.was })}${frage ? `<div class="knoepfe klein eintrag-knoepfe">${frage}</div>` : ""}</div>`;
     }).join("");
     const vaZeilen = (va.positionen || []).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.abziehbar)}</td><td class="zahl">${p.betrag !== null && p.betrag !== undefined ? eur(p.betrag) : p.gesamt ? `<small>Anteil von ${eur(p.gesamt)}</small>` : "–"}</td><td><small>${esc(p.wo)}<br>${esc(p.warum)}</small></td></tr>`).join("");
     const fs = this._d.freistellung || {};
@@ -3040,7 +3046,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       <div class="fsa-kurz"><span class="fsa-ampel" style="--f:${ampel.farbe}"><ha-icon icon="${ampel.icon}"></ha-icon>${esc(ampel.text)}</span>
         <ul class="klein">${kurz || `<li>${eur0(fsa.summe)} von ${eur0(fsa.grenze)} verteilt</li>`}</ul>
         <button class="knopf" data-tab="freistellung"><ha-icon icon="mdi:cash-check"></ha-icon><span>Zum Tab Freistellungsaufträge</span></button></div>
-      <h3>Was gehört in die Steuererklärung – wo, wann, warum</h3>${aufgaben}
+      <h3>Was gehört in die Steuererklärung – wo, wann, warum</h3>${this._d.rueckfragen ? `<div class="rf-kopf"><div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div><div class="klein">Zu einer Aufgabe: darunter („Frage an Claude“) – Claude bekommt die Aufgabe mit Betrag und Positionen, die übrigen Aufgaben und die Verträge dazu. Zu allem für die Steuererklärung zusammen: hier.</div>${this._auftraegeHtml({ art: "thema", id: "steuern" })}<div class="knoepfe klein">${this._frageDetails({ art: "thema", id: "steuern" }, "Frage an Claude zur Steuererklärung")}</div></div>` : ""}${aufgaben}
       <h3>Versicherungsbeiträge: absetzbar?</h3><div class="unter">${esc(va.hinweis)}</div>
       <table class="liste-tab"><thead><tr><th>Vertrag</th><th>absetzbar</th><th>Betrag</th><th>Wo / warum</th></tr></thead><tbody>${vaZeilen}</tbody></table>
       <h3>Steuer-Fristen</h3><ul class="klein">${(st.fristen || []).map((f) => `<li>${datum(f.datum)} – ${esc(f.titel)}${tageBis(f.datum) < 0 ? " <small>(vorbei)</small>" : ""}</li>`).join("")}</ul>`;

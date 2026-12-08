@@ -395,6 +395,34 @@ def test_fristen():
     k = rf.frage_kontext(_a("v7", bezug={"art": "frist", "id": "kuendigung:v_rs"}), ergebnis, [frueher])
     assert [x["antwort"] for x in k["frueher"]] == ["Bis 1.1."]
 
+def test_steuern():
+    ergebnis = copy.deepcopy(ERGEBNIS)
+    ergebnis["freistellung"] = None
+    ergebnis["steuern"] = {"jahr": 2026, "veranlagung": "zusammen",
+                           "aufgaben": [{"was": "Vorsorgeaufwand", "wo": "Anlage Vorsorgeaufwand", "betrag": 650.0,
+                                         "positionen": ["Beispiel-Haftpflicht 120 €"], "vertraege": ["v_rs", "weg"]},
+                                        {"was": "Kapitalerträge", "wo": "Anlage KAP", "warum": "Beispiel"}],
+                           "fristen": [{"datum": "2027-07-31", "titel": "Steuererklärung 2026 abgeben"}]}
+    assert rf.bezug_aus(None, None, None, None, None, None, "Vorsorgeaufwand") == {"art": "steuer", "id": "Vorsorgeaufwand"}
+    assert rf.bezug_aus(None, None, "steuern") == {"art": "thema", "id": "steuern"}
+    assert rf.bezug_schluessel({"art": "steuer", "id": "Vorsorgeaufwand"}) == "steuer:Vorsorgeaufwand"
+    assert rf.bezug_titel({"art": "steuer", "id": "Vorsorgeaufwand"}, ergebnis) == "Steuererklärung: Vorsorgeaufwand"
+    assert rf.bezug_titel({"art": "steuer", "id": "weg"}, ergebnis) == ""
+    assert rf.bezug_titel({"art": "thema", "id": "steuern"}, ergebnis) == "Steuern"
+    # Aufgabe: sie selbst, die Kurzfassung aller Aufgaben und die Verträge dazu (nur vorhandene)
+    k = rf.frage_kontext(_a("s1", bezug={"art": "steuer", "id": "Vorsorgeaufwand"}), ergebnis, [])
+    assert k["steuer"] == {"was": "Vorsorgeaufwand", "wo": "Anlage Vorsorgeaufwand", "betrag": 650.0,
+                           "positionen": ["Beispiel-Haftpflicht 120 €"]}
+    assert k["steuern"]["jahr"] == 2026 and [a["was"] for a in k["steuern"]["aufgaben"]] == ["Vorsorgeaufwand", "Kapitalerträge"]
+    assert [v["id"] for v in k["vertraege"]] == ["v_rs"]
+    # nicht mehr da: Hinweis, aber die Kurzfassung
+    k = rf.frage_kontext(_a("s2", bezug={"art": "steuer", "id": "weg"}), ergebnis, [])
+    assert "nicht mehr" in k["hinweis"] and "steuer" not in k and k["steuern"]["jahr"] == 2026
+    # Thema Steuern: Kurzfassung und Übersicht
+    k = rf.frage_kontext(_a("s3", bezug={"art": "thema", "id": "steuern"}), ergebnis, [])
+    assert k["thema"] == "Steuern" and len(k["steuern"]["aufgaben"]) == 2 and "uebersicht" in k
+
+
 def test_text_und_zaehler():
     assert rf.mehrzeilig("  a\r\n\r\n\r\n b \x07") == "a\n\nb"
     assert rf.text_kuerzen("x" * 100, 10, 10) == ("x" * 100, False)

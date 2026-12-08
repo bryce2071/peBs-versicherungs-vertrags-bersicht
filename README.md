@@ -86,15 +86,17 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   „habe ich geändert“, Notiz) und bleibt im Verlauf.
 - **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“), zu jedem Dokument
   (Tab „Dokumente“ – Claude bekommt dessen Text), zu jeder Anlageform im Tab „Wissen“ (mit der Übersicht der
-  Verträge), zu jeder Frist (Tab „Fristen“ – mit dem Vertrag bzw. den Zahlen zu Steuer und Krypto), zu den
-  Freistellungsaufträgen, allen Dokumenten, dem Wissen und allen Fristen (je oben im Tab) und allgemein (oben in der
+  Verträge), zu jeder Frist (Tab „Fristen“ – mit dem Vertrag bzw. den Zahlen zu Steuer und Krypto), zu jeder Aufgabe
+  für die Steuererklärung (Tab „Steuern“ – mit Betrag, Positionen und den Verträgen dazu), zu den
+  Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen und der Steuererklärung (je oben im Tab bzw.
+  über den Aufgaben) und allgemein (oben in der
   Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
   morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
   [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; den
   Sofort-Start übernimmt der Assistent ab 1.4.0 mit `pebs_assistent.claude_starten` – mit Sammelpause und erst nach
   einem gerade laufenden Lauf). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
   Bedarf die Vertragsdokumente, sucht in peBs Kontoauszüge und Paperless und schlägt allgemeines Wissen nach – nur
-  lesend. Die Antwort steht beim Befund, Vertrag, Dokument, Eintrag bzw. bei der Frist, mit Quellen und Vorschlägen (Befund beantworten,
+  lesend. Die Antwort steht beim Befund, Vertrag, Dokument, Eintrag, bei der Frist bzw. der Aufgabe, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
   „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
 - **Antwort weitergeben:** Unter jeder Antwort **Kopieren** (nur die Antwort – auch ohne HTTPS), **Teilen** (Frage,

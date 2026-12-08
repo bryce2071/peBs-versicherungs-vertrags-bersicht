@@ -402,6 +402,10 @@ auftrag:
       example: "kuendigung:v_1a2b3c4d5e"
       selector:
         text:
+    steuer:
+      example: "Kapitalerträge (Zinsen, Dividenden, Bausparzinsen, Fonds außerhalb von Versicherungen)"
+      selector:
+        text:
     thema:
       selector:
         select:
@@ -411,6 +415,7 @@ auftrag:
             - dokumente
             - wissen
             - fristen
+            - steuern
     text:
       example: "Werden beide Verträge noch abgebucht?"
       selector:

@@ -196,7 +196,8 @@
         "freistellung": "Exemption orders",
         "dokumente": "Documents",
         "wissen": "Knowledge",
-        "fristen": "Deadlines"
+        "fristen": "Deadlines",
+        "steuern": "Taxes"
       }
     }
   },
@@ -556,6 +557,10 @@
         "frist": {
           "name": "Deadline",
           "description": "ID of a deadline from the Deadlines tab (e.g. kuendigung:v_…)."
+        },
+        "steuer": {
+          "name": "Tax return task",
+          "description": "Title of a task from the “Steuern” tab (field “was”)."
         },
         "thema": {
           "name": "Topic",

@@ -194,6 +194,17 @@ def test_rueckfrage_zu_dokument_und_wissen():
         assert erg["hinweis"].endswith("die Antwort erscheint im Tab „Fristen“.")
         await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
         await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
+        # Aufgabe für die Steuererklärung: Titel „Steuererklärung: …“, Antwort im Tab Steuern; unbekannt → Fehler
+        u.ergebnis["steuern"] = {"jahr": 2026, "aufgaben": [{"was": "Kapitalerträge", "wo": "Anlage KAP"}]}
+        erg = await r.async_auftrag({"steuer": "Kapitalerträge", "text": "Was trage ich ein?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint bei der Aufgabe im Tab „Steuern“.")
+        assert r.liste[-1]["bezug"] == {"art": "steuer", "id": "Kapitalerträge", "titel": "Steuererklärung: Kapitalerträge"}
+        with pytest.raises(ServiceValidationError, match="Aufgabe gibt es"):
+            await r.async_auftrag({"steuer": "weg", "text": "?", "wann": "lauf"})
+        erg = await r.async_auftrag({"thema": "steuern", "text": "Was fehlt noch?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint im Tab „Steuern“.")
+        await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
+        await r.async_auftrag({"aktion": "entfernen", "auftrag": r.liste[-1]["id"]})
         for a in r.liste:
             a.update(faellig=UHR.jetzt.isoformat(), status="faellig")
         offen = await r.async_offene({"max": 3})

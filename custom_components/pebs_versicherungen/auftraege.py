@@ -322,8 +322,8 @@ class Rueckfragen:
         st = self.assistent()
         bezug = a.get("bezug") or {}
         ort = {"befund": "beim Befund", "vertrag": "beim Vertrag", "dokument": "beim Dokument",
-               "wissen": "beim Eintrag im Tab „Wissen“", "frist": "bei der Frist im Tab „Fristen“"
-               }.get(bezug.get("art"), "hier")
+               "wissen": "beim Eintrag im Tab „Wissen“", "frist": "bei der Frist im Tab „Fristen“",
+               "steuer": "bei der Aufgabe im Tab „Steuern“"}.get(bezug.get("art"), "hier")
         if bezug.get("art") == "thema":
             ort = f"im Tab „{rueckfragen.THEMEN.get(str(bezug.get('id') or ''), 'Prüfung')}“"
         if not st["da"]:
@@ -384,7 +384,8 @@ class Rueckfragen:
     def _neu(self, daten: dict[str, Any], jetzt: dt.datetime) -> dict[str, Any]:
         erg = self.u.ergebnis or {}
         bezug = rueckfragen.bezug_aus(daten.get("befund_id"), daten.get("vertrag_id"), daten.get("thema"),
-                                      daten.get("dokument"), daten.get("wissen"), daten.get("frist"))
+                                      daten.get("dokument"), daten.get("wissen"), daten.get("frist"),
+                                      daten.get("steuer"))
         if bezug["art"] == "allgemein":
             bezug["titel"] = "Allgemeine Frage"
         elif bezug["art"] == "thema":
@@ -397,7 +398,8 @@ class Rueckfragen:
                 raise ServiceValidationError({"befund": "Unbekannter Befund.", "vertrag": "Unbekannter Vertrag.",
                                               "dokument": "Unbekanntes Dokument.",
                                               "wissen": "Unbekannter Eintrag im Tab „Wissen“.",
-                                              "frist": "Diese Frist gibt es im Tab „Fristen“ nicht (mehr)."
+                                              "frist": "Diese Frist gibt es im Tab „Fristen“ nicht (mehr).",
+                                              "steuer": "Diese Aufgabe gibt es im Tab „Steuern“ nicht (mehr)."
                                               }[bezug["art"]])
         frage = rueckfragen.mehrzeilig(daten.get("text"), 1000)
         if not frage:

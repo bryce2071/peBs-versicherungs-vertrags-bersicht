@@ -196,7 +196,8 @@
         "freistellung": "Freistellungsaufträge",
         "dokumente": "Dokumente",
         "wissen": "Wissen",
-        "fristen": "Fristen"
+        "fristen": "Fristen",
+        "steuern": "Steuern"
       }
     }
   },
@@ -556,6 +557,10 @@
         "frist": {
           "name": "Frist",
           "description": "Kennung einer Frist aus dem Tab „Fristen“ (z. B. kuendigung:v_…)."
+        },
+        "steuer": {
+          "name": "Aufgabe für die Steuererklärung",
+          "description": "Titel einer Aufgabe aus dem Tab „Steuern“ (Feld „was“)."
         },
         "thema": {
           "name": "Thema",
