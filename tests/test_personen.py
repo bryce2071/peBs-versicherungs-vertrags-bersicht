@@ -113,6 +113,21 @@ def test_keine_namen_aus_saetzen_und_firmen():
     assert auslesen.versicherte("Versicherte Person: Max Muster Beruf: Angestellter", NAMEN)[0]["name"] == "Max Muster"
 
 
+def test_verschobene_spalten():
+    # Direktversicherung: Versicherungsnehmer ist die Firma; im PDF rutscht die Zeile der versicherten Person unter
+    # „Versicherungsnehmer:“ und das Etikett „Versicherte Person:“ hängt hinten an der Zeile der Firma
+    pdf = ("Renteninformation\nVersicherungsnehmer:\nMax Muster, Musterweg 1, 12345 Musterstadt\n"
+           "Muster Maschinenbau GmbH & Co. KG, Werkstr. 1, 12345 MusterstadtVersicherte Person:\n"
+           "Guten Tag Herr Muster,\n"
+           "Versicherungsnehmer\nVersicherte Person Muster Maschinenbau GmbH & Co. KG\nMax Muster, geb. 15.03.1980\n")
+    assert auslesen.versicherungsnehmer(pdf, NAMEN) is None
+    assert auslesen.versicherte(pdf, NAMEN) == [{"name": "Max Muster", "person": "person.max", "geburt": "1980-03-15"}]
+    # ohne Geburtsdatum zählt ein Name in der Zeile darunter nicht
+    assert auslesen.versicherte("Versicherte Person:\nMax Muster, Musterweg 1", NAMEN) == []
+    assert auslesen.versicherungsnehmer("Versicherungsnehmer:in\nErika Muster\nGeburtsdatum 05.05.1975", NAMEN) == {
+        "name": "Erika Muster", "person": "person.erika", "geburt": "1975-05-05"}
+
+
 def test_uebersicht_nennt_versicherungsnehmer_fuer_alle():
     b = auslesen.beleg_lesen({"id": 2, "titel": "Versicherungsübersicht", "datum": "2026-12-01", "text": UEBERSICHT},
                              NAMEN)

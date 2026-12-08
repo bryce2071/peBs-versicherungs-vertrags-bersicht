@@ -54,8 +54,9 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   eigenen Tarife und wer Versicherungsnehmer ist, mit Dokument und Datum. Erkannt wird „Versicherte Person: …“ bzw.
   die Liste unter „Versicherte Person(en):“ in Police, Nachtrag oder Beitragsrechnung (auch verlesen, Kennungen der
   Texterkennung dazwischen werden übersprungen) und „Versicherungsnehmer:“ – in der Übersicht des Versicherers für
-  alle ihre Verträge. Ein Name zählt nur mit bekanntem Vornamen (Person in Home Assistant) oder Geburtsdatum, Sätze
-  wie „für jede versicherte Person …“ nicht. Folgt einer Person eine Tariftabelle (Nachtrag der Krankenversicherung je
+  alle ihre Verträge. Ein Name zählt nur mit bekanntem Vornamen (Person in Home Assistant) oder Geburtsdatum – steht
+  er erst in der Zeile darunter, nur mit Geburtsdatum (bei verschobenen Spalten im PDF stünde dort sonst leicht die
+  falsche Person); Sätze wie „für jede versicherte Person …“ zählen nicht. Folgt einer Person eine Tariftabelle (Nachtrag der Krankenversicherung je
   versicherte Person), gehören deren Tarife zu ihr. Die versicherten Personen bestimmen auch die Personen des Vertrags
   (Filter, Beiträge je Person) – Briefkopf und Anschreiben nennen oft weitere Namen. Bei Haus-, Haftpflicht- und
   Kfz-Verträgen heißt der Abschnitt „Personen“; eigene Angaben gehen vor.

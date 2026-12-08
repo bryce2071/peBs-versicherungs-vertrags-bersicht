@@ -445,9 +445,10 @@ def versicherte(text: str, namen: dict[str, str] | None = None) -> list[dict[str
     """Versicherte Personen laut Dokument: [{"name", "person" (person.x, wenn bekannt), "geburt", "tarife"}].
 
     Erkannt werden „Versicherte Person: Max Muster“ mit „geb. …“ in derselben oder der nächsten Zeile und Listen unter
-    „Versicherte Person(en):“ – Kennungen der Texterkennung dazwischen werden übersprungen. Folgt einer Person eine
-    Tariftabelle (Krankenversicherung: je versicherte Person ein Nachtrag), gehören deren Tarife zu ihr. Erwähnungen
-    in Sätzen („… für jede versicherte Person …“) zählen nicht.
+    „Versicherte Person(en):“ – Kennungen der Texterkennung dazwischen werden übersprungen, Namen in den Zeilen danach
+    zählen nur mit Geburtsdatum (verschobene Spalten im PDF). Folgt einer Person eine Tariftabelle (Krankenversicherung:
+    je versicherte Person ein Nachtrag), gehören deren Tarife zu ihr. Erwähnungen in Sätzen („… für jede versicherte
+    Person …“) zählen nicht.
     """
     namen = namen or {}
     zeilen = str(text or "").split("\n")
@@ -457,18 +458,19 @@ def versicherte(text: str, namen: dict[str, str] | None = None) -> list[dict[str
         if not m:
             continue
         rest = z[m.end():].strip(" :;!.|-–")
-        if rest:
-            p = _person_lesen(rest, zeilen[i + 1:i + 2], namen)
-            if p:
-                gruppen.append((i, [p]))
+        p = _person_lesen(rest, zeilen[i + 1:i + 2], namen) if rest else None
+        if p:
+            gruppen.append((i, [p]))
             continue
+        # Namen in den folgenden Zeilen (Liste unter der Überschrift, Tabelle mit Beschriftung links) – nur mit
+        # Geburtsdatum: Bei verschobenen Spalten im PDF steht dort sonst leicht der Name des Versicherungsnehmers.
         liste: list[dict[str, Any]] = []
         for k in range(i + 1, min(i + 8, len(zeilen))):
             s = zeilen[k].strip()
             if not s or _kennung(s) or _GEBURT.match(s):
                 continue
             p = _person_lesen(s, zeilen[k + 1:k + 2], namen)
-            if not p:
+            if not p or not p.get("geburt"):
                 break
             liste.append(p)
         if liste:
@@ -497,7 +499,8 @@ def versicherte(text: str, namen: dict[str, str] | None = None) -> list[dict[str
 
 def versicherungsnehmer(text: str, namen: dict[str, str] | None = None) -> dict[str, Any] | None:
     """Versicherungsnehmer laut Dokument („Versicherungsnehmer: Max Muster“, „Versicherungsnehmer:in …“) – nur eine
-    Person mit bekanntem Vornamen oder Geburtsdatum (keine Firma bei der Direktversicherung, keine Satzteile)."""
+    Person mit bekanntem Vornamen oder Geburtsdatum, in der Zeile darunter nur mit Geburtsdatum (keine Firma bei der
+    Direktversicherung, keine Satzteile)."""
     namen = namen or {}
     zeilen = str(text or "").split("\n")
     for i, z in enumerate(zeilen):
@@ -505,14 +508,16 @@ def versicherungsnehmer(text: str, namen: dict[str, str] | None = None) -> dict[
         if not m:
             continue
         rest = z[m.end():].strip(" :;!.|-–")
-        k = i
-        if not rest:  # Name in der nächsten Zeile (Kennungen dazwischen übersprungen)
+        if rest:
+            p = _person_lesen(rest, zeilen[i + 1:i + 2], namen)
+        else:
+            # Name in der nächsten Zeile – nur mit Geburtsdatum (bei verschobenen Spalten im PDF steht dort sonst
+            # leicht die versicherte Person, z. B. bei einer Direktversicherung mit der Firma als Versicherungsnehmer)
             k = next((j for j in range(i + 1, min(i + 4, len(zeilen)))
                       if zeilen[j].strip() and not _kennung(zeilen[j].strip())), -1)
-            if k < 0:
-                continue
-            rest = zeilen[k].strip()
-        p = _person_lesen(rest, zeilen[k + 1:k + 2], namen)
+            p = _person_lesen(zeilen[k].strip(), zeilen[k + 1:k + 2], namen) if k >= 0 else None
+            if p and not p.get("geburt"):
+                p = None
         if p:
             return p
     return None
