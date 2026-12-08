@@ -118,8 +118,12 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   aufgebraucht oder ungenutzt, Erträge ohne eingetragenen Auftrag, Summe über dem Pauschbetrag, veraltete Kontodaten –
   als Befunde mit Frist (Auftrag fürs laufende Jahr bis 31.01. des Folgejahres, die Bank erstattet dann selbst).
   **Vorschlag:** erwartete Erträge der nächsten zwölf Monate (ohne Zinsen von inzwischen leeren Konten, mit
-  Vorabpauschale für Fonds) plus 25 % Puffer, der Rest als Reserve – mit einem Tipp übernehmen, sobald die Aufträge
-  bei den Banken so erteilt sind. Dazu: **Steuer zurückholen** (laufendes Jahr über die Bank, ältere Jahre über die
+  Vorabpauschale für Fonds) plus 25 % Puffer. Bestehende Aufträge bleiben, solange der Pauschbetrag reicht; der Rest
+  kommt als Reserve zu der Bank, bei der ohnehin ein Auftrag geändert wird – fehlt noch der Betrag eines bestehenden
+  Auftrags, erst nach dem Eintragen. Mit einem Tipp übernehmen, sobald die Aufträge bei den Banken so erteilt sind.
+  In jeder Kachel aufklappbar: die Aufträge je Bank, Erträge und Steuer je Bank und Konto (mit den Buchungen des
+  Jahres) und **So verteilen** – die Schritte je Bank in der richtigen Reihenfolge, mit Betrag und wer unterschreibt.
+  Dazu: **Steuer zurückholen** (laufendes Jahr über die Bank, ältere Jahre über die
   Steuererklärung, für Kinder mit einer eigenen – bis zu vier Jahre rückwirkend), Erträge und Steuer je Jahr als
   Diagramm, **was künftig kommt** (Auszahlungen von Versicherungen mit Kapitalertrag, Vorabpauschale, was keinen
   Auftrag braucht), **Alternativen** (eigener Auftrag je Kind, NV-Bescheinigung, gemeinsamer Auftrag und
