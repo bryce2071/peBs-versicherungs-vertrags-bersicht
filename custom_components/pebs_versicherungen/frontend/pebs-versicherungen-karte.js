@@ -10,7 +10,7 @@
  * Verträge: Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.10.4";
+const VERSION = "1.11.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -109,7 +109,177 @@ const FSA_REGEL = /^(fsa_|steuer_fsa)/;
 const prozent = (x) => `${fmtZahl(x, 1)} %`;
 const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
 
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
 class PebsVersicherungenKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -281,7 +451,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (neuLaden) await this._laden();
       return true;
     } catch (err) {
-      this._meldung(`Fehler: ${err?.message || err}`);
+      this._letzterFehler = `Fehler: ${err?.message || err}`;
+      this._meldung(this._letzterFehler);
       return false;
     }
   }
@@ -372,6 +543,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
       "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
       "<b>Freistellungsaufträge</b> haben einen eigenen Tab: je Ehepaar bzw. Kind der Sparer-Pauschbetrag, die Aufträge je Bank, Zinsen, Dividenden und einbehaltene Kapitalertragsteuer aus dem Finanzguru-Export (ohne Export aus peBs Kontoauszüge) – mit Prüfung, Vorschlag zur Verteilung und dem Weg, zu viel gezahlte Steuer zurückzuholen. Die Zahl am Tab zählt, was zu tun ist.",
+      "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen, Notiz speichern) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
     ]);
   }
 
@@ -451,7 +623,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       const knopf = s.parentElement.querySelector('[data-aktion="zuordnen"]');
       if (knopf) knopf.hidden = s.value === (s.dataset.gespeichert || "");
     }));
-    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
+    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f, ev.submitter); }));
     // Freistellungsaufträge: Person dem Ehepaar zuordnen bzw. eigener Pauschbetrag – sofort speichern
     root.querySelectorAll("select[data-rolle]").forEach((sel) => sel.addEventListener("change", async () => {
       sel.disabled = true;
@@ -517,6 +689,13 @@ class PebsVersicherungenKarte extends HTMLElement {
       const notiz = el.dataset.antwort === "notiz" ? this.shadowRoot.querySelector(`textarea[data-notiz="${el.dataset.befund}"]`)?.value || "" : undefined;
       const daten = { befund_id: el.dataset.befund, antwort: el.dataset.antwort };
       if (notiz !== undefined) daten.notiz = notiz;
+      // „Notiz speichern“ zeigt am Knopf, ob es geklappt hat
+      if (notiz !== undefined) {
+        return this._sp.speichern(el, async () => {
+          this._letzterFehler = "";
+          return (await this._dienst("befund_beantworten", daten)) || this._letzterFehler || false;
+        });
+      }
       return this._dienst("befund_beantworten", daten);
     }
     if (a === "zuordnen") {
@@ -962,10 +1141,22 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (z && !neu) z.remove(); else if (z) z.textContent = String(neu);
   }
 
-  async _formular(f) {
+  // Speichern zeigt am Knopf „Wird gespeichert …“, dann „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit Grund
+  async _formular(f, knopf) {
+    return this._sp.speichern(knopf || f.querySelector('[type="submit"]'), () => this._formularSpeichern(f));
+  }
+
+  // Ergebnis: true = gespeichert, Text = nicht gespeichert (mit Grund), false = Fehler (steht in der Meldung)
+  async _formularSpeichern(f) {
     const art = f.dataset.form;
     const w = (n) => f.querySelector(`[name="${n}"]`)?.value?.trim();
     const zahl = (n) => { const v = w(n); return v === undefined || v === "" ? undefined : Number(String(v).replace(",", ".")); };
+    const fehlt = (text) => { this._meldung(text); return text; };
+    const speichern = async (dienst, daten, text) => {
+      this._letzterFehler = "";
+      if (await this._dienst(dienst, daten)) { this._meldung(text); return true; }
+      return this._letzterFehler || false;
+    };
     if (art === "vertrag") {
       const daten = { vertrag_id: f.dataset.id };
       const personen = [...f.querySelectorAll('input[name="personen"]:checked')].map((x) => x.value);
@@ -973,35 +1164,39 @@ class PebsVersicherungenKarte extends HTMLElement {
       for (const n of ["status", "zahlweise", "hauptfaelligkeit", "notiz", "name"]) daten[n] = w(n) ?? "";
       for (const n of ["beitrag", "kuendigung_monate"]) { const z = zahl(n); daten[n] = z === undefined ? "" : z; }
       daten.ausgeblendet = f.querySelector('input[name="ausgeblendet"]')?.checked ? true : "";
-      if (await this._dienst("vertrag_speichern", daten)) this._meldung("Gespeichert.");
-    } else if (art === "anlegen") {
+      return speichern("vertrag_speichern", daten, "Gespeichert.");
+    }
+    if (art === "anlegen") {
       const daten = { name: w("name"), sparten: [w("sparte") || "sonstige"] };
       for (const n of ["versicherer", "bank", "zahlweise", "notiz"]) if (w(n)) daten[n] = w(n);
       for (const n of ["beitrag", "guthaben", "zins"]) if (zahl(n) !== undefined) daten[n] = zahl(n);
       const personen = [...f.querySelectorAll('input[name="personen"]:checked')].map((x) => x.value);
       if (personen.length) daten.personen = personen;
-      if (!daten.name) return this._meldung("Bitte einen Namen angeben.");
-      if (await this._dienst("vertrag_anlegen", daten)) this._meldung("Angelegt.");
-    } else if (art === "fsa") {
-      if (!w("bank")) return this._meldung("Bitte die Bank angeben.");
+      if (!daten.name) return fehlt("Bitte einen Namen angeben.");
+      return speichern("vertrag_anlegen", daten, "Angelegt.");
+    }
+    if (art === "fsa") {
+      if (!w("bank")) return fehlt("Bitte die Bank angeben.");
       const betrag = zahl("betrag");
-      if (betrag === undefined || Number.isNaN(betrag)) return this._meldung("Bitte den Betrag angeben (auch 0 ist möglich).");
+      if (betrag === undefined || Number.isNaN(betrag)) return fehlt("Bitte den Betrag angeben (auch 0 ist möglich).");
       const daten = { bank: w("bank"), betrag, fuer: w("fuer") || "gemeinsam" };
       if (w("seit")) daten.seit = w("seit");
       if (w("schluessel")) daten.schluessel = w("schluessel");
-      if (await this._dienst("freistellung_speichern", daten)) this._meldung("Freistellungsauftrag gespeichert.");
-    } else if (art === "ertrag") {
-      if (!w("bank") || !zahl("jahr")) return this._meldung("Bitte Bank und Jahr angeben.");
+      return speichern("freistellung_speichern", daten, "Freistellungsauftrag gespeichert.");
+    }
+    if (art === "ertrag") {
+      if (!w("bank") || !zahl("jahr")) return fehlt("Bitte Bank und Jahr angeben.");
       const daten = { bank: w("bank"), jahr: zahl("jahr") };
       if (zahl("betrag") !== undefined) daten.betrag = zahl("betrag");
       if (zahl("steuer") !== undefined) daten.steuer = zahl("steuer");
       if (w("fuer") && w("fuer") !== "gemeinsam") daten.fuer = w("fuer");
-      if (await this._dienst("ertrag_speichern", daten)) this._meldung("Gespeichert.");
-    } else if (art === "kauf") {
+      return speichern("ertrag_speichern", daten, "Gespeichert.");
+    }
+    if (art === "kauf") {
       const daten = { datum: w("datum"), menge: zahl("menge"), art: w("art") || "kauf", waehrung: w("waehrung") || "BTC" };
       for (const n of ["gesamt_eur", "gebuehr_eur", "wert_eur"]) if (zahl(n) !== undefined) daten[n] = zahl(n);
-      if (!daten.datum || !daten.menge) return this._meldung("Bitte Datum und Menge angeben.");
-      if (await this._dienst("krypto_kauf_speichern", daten)) this._meldung("Gespeichert.");
+      if (!daten.datum || !daten.menge) return fehlt("Bitte Datum und Menge angeben.");
+      return speichern("krypto_kauf_speichern", daten, "Gespeichert.");
     }
     return undefined;
   }
