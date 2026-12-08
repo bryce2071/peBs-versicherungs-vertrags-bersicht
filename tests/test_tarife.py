@@ -299,6 +299,66 @@ def test_tabelle_mit_aufzaehlungen_und_umbruechen():
     assert not tarife._ist_kopf("Sie haben eine Hausratversicherung")
 
 
+def test_tabelle_mehrzeilige_bezeichnungen():
+    """Bezeichnungen über mehrere Zeilen, Werte davor, dazwischen oder in der Zeile (erfundene Zeilen)."""
+    zeilen = ["Was ist versichert?",
+              # Artikel am Zeilenende, Wert zwischen den Teilen, Trennstrich
+              "Die im Vertrag genannten Häuser mit ihren", "Bestandteilen und Zubehör einschließlich unmit-",
+              "versichert", "telbar angrenzender Terrassen",
+              # einzelnes Wort nach offener Zeile vor einer Frage ist keine Überschrift
+              "Pools im Gebäude oder auf dem", "versichert", "Grundstück",
+              "Welche Schäden sind versichert?",
+              # „innerhalb …“ gehört hier zur Bezeichnung, der Wert steht in der nächsten Zeile
+              "Frostschäden an Leitungen innerhalb des Hauses", "versichert", "sowie auf dem Grundstück",
+              # Bezeichnung beginnt vor dem Wert und geht mit Trennstrich weiter
+              "Reparaturen in Mietwohnungen nach Feuer-, Ein-", "bruch- und Sturmschäden an Böden, Wän- versichert",
+              "den und Decken",
+              # Rest der Bezeichnung ohne eigenen Wert, danach eine Frage
+              "Transportschäden - Beschädigung/Verlust versicherter", "versichert bis 10.000 EUR",
+              "Sachen durch Unfall des Fahrzeugs",
+              "Welche Kosten sind versichert?",
+              # Wert in der Zeile, Bezeichnung endet auf „durch“
+              "Schäden an Fahrrädern bis 25 km/h durch versichert", "Unfall des Fahrzeugs", "Erdbeben versichert",
+              # Bezeichnung und Wert gehen beide in der nächsten Zeile weiter
+              "Ersatz von Mietzinsen nach Unbewohnbarkeit des ab dem 31. Tag -", "eigenen Hauses max. 12 Monate",
+              "Verzicht auf Kürzung bei Pflicht- bei Schäden", "verletzung bis 2.000 EUR",
+              # unvollständiger Wert davor, Zeile mit unvollständigem Wert, Rest danach
+              "ab dem 2. Tag -", "Nutzungsausfall (entgangene Erträge) 3 EUR/Tag - bis max.", "2 Monaten (Haftzeit)",
+              # Wert in der Zeile eines Punkts gilt für die ganze Aufzählung
+              "Diebstahl vom Balkon von", "- Wäsche", "- Sonnenschirmen versichert bis 800 EUR", "- Blumenkästen",
+              "Maximierung der Summe 2-fach",
+              "Baustein Plus", "Was ist versichert", "Garantie versichert"]
+    b = tarife.bloecke(zeilen, tabelle=True)
+    assert b == [
+        {"t": "h", "x": "Was ist versichert?"},
+        {"t": "ja", "x": "Die im Vertrag genannten Häuser mit ihren Bestandteilen und Zubehör einschließlich "
+                         "unmittelbar angrenzender Terrassen"},
+        {"t": "ja", "x": "Pools im Gebäude oder auf dem Grundstück"},
+        {"t": "h", "x": "Welche Schäden sind versichert?"},
+        {"t": "ja", "x": "Frostschäden an Leitungen innerhalb des Hauses sowie auf dem Grundstück"},
+        {"t": "ja", "x": "Reparaturen in Mietwohnungen nach Feuer-, Einbruch- und Sturmschäden an Böden, Wänden und Decken"},
+        {"t": "wert", "x": "Transportschäden - Beschädigung/Verlust versicherter Sachen durch Unfall des Fahrzeugs",
+         "w": "bis 10.000 EUR"},
+        {"t": "h", "x": "Welche Kosten sind versichert?"},
+        {"t": "ja", "x": "Schäden an Fahrrädern bis 25 km/h durch Unfall des Fahrzeugs"},
+        {"t": "ja", "x": "Erdbeben"},
+        {"t": "wert", "x": "Ersatz von Mietzinsen nach Unbewohnbarkeit des eigenen Hauses",
+         "w": "ab dem 31. Tag - max. 12 Monate"},
+        {"t": "wert", "x": "Verzicht auf Kürzung bei Pflichtverletzung", "w": "bei Schäden bis 2.000 EUR"},
+        {"t": "wert", "x": "Nutzungsausfall (entgangene Erträge)", "w": "ab dem 2. Tag - 3 EUR/Tag - bis max. 2 Monaten (Haftzeit)"},
+        {"t": "wert", "x": "Diebstahl vom Balkon von", "w": "bis 800 EUR"},
+        {"t": "li", "x": "Wäsche"}, {"t": "li", "x": "Sonnenschirmen"}, {"t": "li", "x": "Blumenkästen"},
+        {"t": "wert", "x": "Maximierung der Summe", "w": "2-fach"},
+        {"t": "h", "x": "Baustein Plus"}, {"t": "h", "x": "Was ist versichert"}, {"t": "ja", "x": "Garantie"}]
+    # bekannte Überschriften (Tarifname) auch ohne Frage danach
+    k = tarife.bloecke(["Musterhaftpflicht KOMPAKT", "Versicherungssumme", "pauschale Summe für Personen-, Sach- und",
+                        "10.000.000 EUR", "Vermögensschäden"], tabelle=True,
+                       koepfe=frozenset({tarife._norm("Musterhaftpflicht KOMPAKT")}))
+    assert k == [{"t": "h", "x": "Musterhaftpflicht KOMPAKT"}, {"t": "h", "x": "Versicherungssumme"},
+                 {"t": "wert", "x": "pauschale Summe für Personen-, Sach- und Vermögensschäden", "w": "10.000.000 EUR"}]
+    assert not any("\x1f" in str(x) for x in b + k)
+
+
 def test_beitragsrechnung_mit_weiteren_angaben():
     text = """Beitragsrechnung
 Wohngebäudeversicherung
