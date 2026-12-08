@@ -7,8 +7,9 @@ gehört zu dessen Nummer.
 
 Ergebnis von ``beleg_lesen``: {"art", "datum", "versicherer", "vertraege": [Fakten …], "hinweise": […]}.
 Fakten eines Vertrags: nummer, versicherer, produkt, sparten, teile {sparte: {beitrag, zahlweise}}, beitrag,
-zahlweise, jahresbeitrag, gueltig_ab, beginn, ablauf, hauptfaelligkeit, ende, status, objekt, personen, werte,
-fonds, bausteine, sonderkuendigung, wohnflaeche, sb, summe.
+zahlweise, jahresbeitrag, gueltig_ab, beginn, ablauf, hauptfaelligkeit, ende, status, objekt, personen, versicherte
+(Name, Person, Geburtsdatum, Tarife), versicherungsnehmer, werte, fonds, bausteine, sonderkuendigung, wohnflaeche, sb,
+summe.
 
 OCR-Fehler sind häufig (Leerzeichen in Zahlen, „l“ statt „1“ …) – die Muster sind deshalb großzügig, und alles,
 was nicht eindeutig ist, bleibt leer statt geraten zu werden.
@@ -340,6 +341,181 @@ def personen(text: str, namen: dict[str, str]) -> list[str]:
             if pid not in gefunden and re.search(r"\b" + re.escape(vorname) + r"\b", bereich, re.IGNORECASE):
                 gefunden.append(pid)
     return gefunden
+
+
+# ---------------------------------------------------------------- Versicherte Personen, Versicherungsnehmer
+
+# „Versicherte Person:“, „Versicherte Person(en):“ – auch verlesen („Versiherte Persont“, „Personfen]:“)
+_VP_LABEL = re.compile(r"(?<![a-zäöüß])versi[a-zäöü]{0,4}rte[nr]? +pers[o0]n[^\s:]{0,4}:?", re.IGNORECASE)
+# „Versicherungsnehmer:“, „Versicherungsnehmer:in“, „Versicherungsnehmerin“ – auch verlesen („Versicherungsnehmer!“)
+_VN_LABEL = re.compile(r"(?<![a-zäöüß])versicherungsnehmer(?:\s?[:*_/]\s?in|in)?(?![a-zäöüß])", re.IGNORECASE)
+# „geb. 01.02.1985“, „geb, 01,02.85“, „geboren am …“, „Geburtsdatum 01.02.1985“
+_GEBURT = re.compile(r"(?:(?<![a-zäöüß])geb(?:oren|[.,]|\s)|geburtsdatum)\s*:?\s*(?:am\s+)?"
+                     r"(\d{1,2})\s?[.,]\s?(\d{1,2})\s?[.,]\s?(\d{4}|\d{2})(?!\d)", re.IGNORECASE)
+_NAME_WORT = re.compile(r"^(?:[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)*|von|van|vom|de|der|den|zu|zur|di|da|la|le)$")
+_ANREDE = ("herr", "herrn", "frau", "hr", "fr")
+# großgeschriebene Wörter, die vor oder statt eines Namens stehen
+_KEIN_NAME = frozenset(("Die", "Der", "Das", "Den", "Dem", "Des", "Ein", "Eine", "Ihr", "Ihre", "Ihren", "Sie", "Wir",
+                        "Bitte", "Sehr", "Tarif", "Beitrag", "Summe", "Name", "Vorname", "Nachname", "Geburtsdatum",
+                        "Versicherung", "Versicherungsnummer", "Nachtrag", "Person", "Personen", "Kind", "Kinder",
+                        "Ehepartner", "Lebenspartner", "Beruf", "Geschlecht", "Eintrittsalter", "Anschrift"))
+
+
+def _geburt(tag: str, monat: str, jahr: str) -> str | None:
+    """Geburtsdatum als ISO – zweistellige Jahre: „12“ → 2012, „85“ → 1985 (nie in der Zukunft)."""
+    heute = datetime.date.today()
+    j = int(jahr)
+    if len(jahr) == 2:
+        j += 2000 if 2000 + j <= heute.year else 1900
+    try:
+        d = datetime.date(j, int(monat), int(tag))
+    except ValueError:
+        return None
+    return d.isoformat() if datetime.date(1900, 1, 1) <= d <= heute else None
+
+
+def _kennung(s: str) -> bool:
+    """Zeile nur aus Kennungen und Resten der Texterkennung („0004711“, „xb02931“, „xx731“, „S“)?"""
+    return all(re.search(r"\d", w) or len(w) <= 2 for w in s.split())
+
+
+def _name_norm(name: str | None) -> str:
+    return " ".join(re.sub(r"[^a-zäöüß ]", " ", str(name or "").lower()).split())
+
+
+def _person_lesen(s: str, danach: list[str], namen: dict[str, str]) -> dict[str, Any] | None:
+    """Name (und Geburtsdatum) am Anfang einer Zeile: „Lena Muster, geb. 03.04.12“, „Herr Max Muster“.
+
+    Nur mit bekanntem Vornamen (Person in Home Assistant) oder Geburtsdatum – sonst ist es kein sicherer Name. Das
+    Geburtsdatum steht in derselben Zeile oder in der nächsten, wenn sie damit beginnt („geb, 01.02.1985, männlich“).
+    """
+    woerter = s.split()
+    i = 0
+    while i < len(woerter) and re.search(r"\d", woerter[i]):  # Kennungen der Texterkennung („20417 Lena …“)
+        i += 1
+    while i < len(woerter) and woerter[i].rstrip(".,").lower() in _ANREDE:
+        i += 1
+    teile: list[str] = []
+    for w in woerter[i:i + 6]:
+        if w.endswith(":"):  # Beschriftung danach („Beruf:“) gehört nicht zum Namen
+            break
+        sauber = w.rstrip(",;")
+        if not _NAME_WORT.match(sauber) or sauber in _KEIN_NAME:
+            break
+        teile.append(sauber)
+        if sauber != w:  # Komma beendet den Namen („Lena Muster, geb. …“)
+            break
+    while teile and teile[-1][0].islower():
+        teile.pop()
+    gross = [w for w in teile if w[0].isupper()]
+    if not 2 <= len(gross) <= 4:
+        return None
+    vornamen = {w.lower() for w in gross[:-1]}
+    pid = next((p for vorname, p in namen.items() if vorname.lower() in vornamen), None)
+    g = _GEBURT.search(s)
+    if not g and danach:
+        g = _GEBURT.match(danach[0].strip())
+    geburt = _geburt(*g.groups()) if g else None
+    if not pid and not geburt:
+        return None
+    p: dict[str, Any] = {"name": " ".join(teile)}
+    if pid:
+        p["person"] = pid
+    if geburt:
+        p["geburt"] = geburt
+    return p
+
+
+def gleiche_person(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Dieselbe versicherte Person? Gleiche Person in Home Assistant, sonst gleicher Name – oder gleiches Geburtsdatum
+    mit gleichem Vor- oder Nachnamen (Lesefehler im anderen). Verschiedene Geburtsdaten trennen immer."""
+    if a.get("geburt") and b.get("geburt") and a["geburt"] != b["geburt"]:
+        return False
+    if a.get("person") and b.get("person"):
+        return a["person"] == b["person"]
+    na, nb = _name_norm(a.get("name")).split(), _name_norm(b.get("name")).split()
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    return bool(a.get("geburt") and a.get("geburt") == b.get("geburt") and (na[0] == nb[0] or na[-1] == nb[-1]))
+
+
+def versicherte(text: str, namen: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Versicherte Personen laut Dokument: [{"name", "person" (person.x, wenn bekannt), "geburt", "tarife"}].
+
+    Erkannt werden „Versicherte Person: Max Muster“ mit „geb. …“ in derselben oder der nächsten Zeile und Listen unter
+    „Versicherte Person(en):“ – Kennungen der Texterkennung dazwischen werden übersprungen. Folgt einer Person eine
+    Tariftabelle (Krankenversicherung: je versicherte Person ein Nachtrag), gehören deren Tarife zu ihr. Erwähnungen
+    in Sätzen („… für jede versicherte Person …“) zählen nicht.
+    """
+    namen = namen or {}
+    zeilen = str(text or "").split("\n")
+    gruppen: list[tuple[int, list[dict[str, Any]]]] = []
+    for i, z in enumerate(zeilen):
+        m = _VP_LABEL.search(z)
+        if not m:
+            continue
+        rest = z[m.end():].strip(" :;!.|-–")
+        if rest:
+            p = _person_lesen(rest, zeilen[i + 1:i + 2], namen)
+            if p:
+                gruppen.append((i, [p]))
+            continue
+        liste: list[dict[str, Any]] = []
+        for k in range(i + 1, min(i + 8, len(zeilen))):
+            s = zeilen[k].strip()
+            if not s or _kennung(s) or _GEBURT.match(s):
+                continue
+            p = _person_lesen(s, zeilen[k + 1:k + 2], namen)
+            if not p:
+                break
+            liste.append(p)
+        if liste:
+            gruppen.append((i, liste))
+    from . import tarife as _tarife  # noqa: PLC0415 – tarife nutzt dieses Modul
+
+    aus: list[dict[str, Any]] = []
+    for n, (i, liste) in enumerate(gruppen):
+        if len(liste) == 1:
+            bis = gruppen[n + 1][0] if n + 1 < len(gruppen) else len(zeilen)
+            tf = _tarife.tabellen_namen("\n".join(zeilen[i:bis]))
+            if tf:
+                liste[0]["tarife"] = tf
+        for p in liste:
+            gleich = next((q for q in aus if gleiche_person(q, p)), None)
+            if gleich is None:
+                aus.append(p)
+                continue
+            for k, w in p.items():
+                if k == "tarife":
+                    gleich["tarife"] = list(dict.fromkeys(list(gleich.get("tarife") or []) + list(w)))
+                else:
+                    gleich.setdefault(k, w)
+    return aus
+
+
+def versicherungsnehmer(text: str, namen: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """Versicherungsnehmer laut Dokument („Versicherungsnehmer: Max Muster“, „Versicherungsnehmer:in …“) – nur eine
+    Person mit bekanntem Vornamen oder Geburtsdatum (keine Firma bei der Direktversicherung, keine Satzteile)."""
+    namen = namen or {}
+    zeilen = str(text or "").split("\n")
+    for i, z in enumerate(zeilen):
+        m = _VN_LABEL.search(z)
+        if not m:
+            continue
+        rest = z[m.end():].strip(" :;!.|-–")
+        k = i
+        if not rest:  # Name in der nächsten Zeile (Kennungen dazwischen übersprungen)
+            k = next((j for j in range(i + 1, min(i + 4, len(zeilen)))
+                      if zeilen[j].strip() and not _kennung(zeilen[j].strip())), -1)
+            if k < 0:
+                continue
+            rest = zeilen[k].strip()
+        p = _person_lesen(rest, zeilen[k + 1:k + 2], namen)
+        if p:
+            return p
+    return None
 
 
 # ---------------------------------------------------------------- Dokumentart
@@ -751,6 +927,12 @@ def abschnitt_lesen(text: str, kopf: str = "", namen: dict[str, str] | None = No
         p = personen(text, namen)
         if p:
             f["personen"] = p
+    vp = versicherte(text, namen)
+    if vp:
+        f["versicherte"] = vp
+    vn = versicherungsnehmer(text, namen)
+    if vn:
+        f["versicherungsnehmer"] = vn
     werte = _werte(text)
     if werte:
         f["werte"] = werte
@@ -816,6 +998,8 @@ def _axa_uebersicht(text: str, namen: dict[str, str] | None) -> list[dict[str, A
     starts = [i for i, z in enumerate(zeilen) if re.match(r"versicherungsnummer", z, re.IGNORECASE)]
     archiv_ab = next((i for i, z in enumerate(zeilen) if re.match(r"archivierte versicherungen", z, re.IGNORECASE)),
                      len(zeilen))
+    # „Versicherungsnehmer:in Max Muster / Geburtsdatum …“ im Kopf gilt für alle Verträge der Übersicht
+    vn = versicherungsnehmer(text, namen)
     koepfe: list[tuple[int, list[str]]] = []
     for i in starts:
         kopf_zeilen: list[str] = []
@@ -879,6 +1063,8 @@ def _axa_uebersicht(text: str, namen: dict[str, str] | None) -> list[dict[str, A
             f["versicherer"] = "BHW Bausparkasse"
         if i > archiv_ab:
             f["status"] = "beendet"
+        if vn:
+            f["versicherungsnehmer"] = dict(vn)
         aus.append(f)
     return aus
 

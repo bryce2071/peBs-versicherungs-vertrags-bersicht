@@ -347,7 +347,8 @@ def _erlaeuterung(name: str, erl: list[tuple[str, str]], vergeben: set[int]) -> 
     return None
 
 
-def _kranken(z: list[str]) -> list[dict[str, Any]]:
+def _tabellen_zeilen(z: list[str]) -> list[dict[str, Any]]:
+    """Zeilen der Tariftabellen („Tarif/ Tagegeld/ Monatsbeitrag …“): Name, Zeile, Leistung und Beitrag."""
     zeilen_: list[dict[str, Any]] = []
     for i, s in enumerate(z):
         if not _TABELLE_KOPF.match(s):
@@ -366,6 +367,16 @@ def _kranken(z: list[str]) -> list[dict[str, Any]]:
                 eintrag["leistungen"] = [f"Tagegeld/Pflegegeld/Summe: {_eur(betraege[0])} EUR"]
                 eintrag["beitrag"] = betraege[2]
             zeilen_.append(eintrag)
+    return zeilen_
+
+
+def tabellen_namen(text: str) -> list[str]:
+    """Namen der Tarife in den Tariftabellen eines Textstücks – z. B. im Nachtrag einer versicherten Person."""
+    return list(dict.fromkeys(e["name"] for e in _tabellen_zeilen(zeilen(text))))
+
+
+def _kranken(z: list[str]) -> list[dict[str, Any]]:
+    zeilen_ = _tabellen_zeilen(z)
     erl: list[tuple[str, str]] = []
     start = next((i for i, s in enumerate(z) if _ERLAEUTERUNG.match(s)), None)
     if start is not None:

@@ -7,10 +7,11 @@
  * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite).
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
- * Verträge: Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
+ * Verträge: aufgeklappt zuerst die versicherten Personen (Geburtsdatum, Alter, Tarife, Versicherungsnehmer), dann die
+ * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.12.0";
+const VERSION = "1.13.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -108,6 +109,19 @@ const FSA_STATUS = {
 const FSA_REGEL = /^(fsa_|steuer_fsa)/;
 const prozent = (x) => `${fmtZahl(x, 1)} %`;
 const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
+// Dokumentarten in Texten („laut Nachtrag vom …“)
+const ART_TEXT = { police: "Versicherungsschein", nachtrag: "Nachtrag", anpassung: "Beitragsanpassung", beitragsrechnung: "Beitragsrechnung",
+  angebot: "Antrag", uebersicht: "Übersicht des Versicherers", renteninfo: "Standmitteilung", kuendigung: "Kündigung", kontoauszug: "Kontoauszug" };
+// Namen vergleichen (ohne Groß-/Kleinschreibung und Satzzeichen)
+const nameNorm = (s) => String(s || "").toLowerCase().replace(/[^a-zäöüß ]/g, " ").split(/\s+/).filter(Boolean).join(" ");
+// Alter in vollen Jahren heute („1985-02-01“ → 41 im Dezember 2026)
+const alterAm = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return null;
+  const h = new Date();
+  const [j, mo, t] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return h.getFullYear() - j - ((h.getMonth() + 1 < mo || (h.getMonth() + 1 === mo && h.getDate() < t)) ? 1 : 0);
+};
 
 // ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
 // Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
@@ -884,6 +898,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
       "Jede Antwort von Claude lässt sich <b>kopieren</b>, <b>teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>als Aufgabe</b> in peBs Familienaufgaben anlegen – die Knöpfe stehen unter der Antwort, die Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
+      "<b>Versicherte Personen:</b> Aufgeklappt steht über den Tarifen, wer versichert ist – mit Geburtsdatum und Alter, den eigenen Tarifen (bei Kranken- und Pflegezusatz aus dem Nachtrag der jeweiligen Person) und wer Versicherungsnehmer ist, dazu das Dokument mit Datum. Erkannt wird „Versicherte Person: …“ in Police, Nachtrag oder Beitragsrechnung; Personen aus Home Assistant werden über den Vornamen verknüpft (mit ihrem Bild). Stimmt etwas nicht, unter „Angaben korrigieren“ die Personen ändern.",
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
       "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
       "<b>Freistellungsaufträge</b> haben einen eigenen Tab: je Ehepaar bzw. Kind der Sparer-Pauschbetrag, die Aufträge je Bank, Zinsen, Dividenden und einbehaltene Kapitalertragsteuer aus dem Finanzguru-Export (ohne Export aus peBs Kontoauszüge) – mit Prüfung, Vorschlag zur Verteilung und dem Weg, zu viel gezahlte Steuer zurückzuholen. Die Zahl am Tab zählt, was zu tun ist.",
@@ -903,7 +918,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       ],
       vertraege: [
         "Filter nach Status (laufend, alle …), Person und Kategorie.",
-        "Unter jedem Namen stehen die <b>Tarife</b>. Aufgeklappt ganz oben je Tarif: was versichert ist (Satz aus dem Dokument), „Versichert gegen“ (Gefahren), Umfang und Bausteine (✓ versichert, ✗ nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils.",
+        "Aufgeklappt ganz oben die <b>versicherten Personen</b>: Name (mit Bild, wenn die Person in Home Assistant eines hat), Geburtsdatum und Alter, ihre Tarife und „Versicherungsnehmer“ – darunter, aus welchem Dokument es stammt. Ist der Versicherungsnehmer nicht unter den versicherten Personen, steht er gestrichelt umrandet darunter. Bei Haus-, Haftpflicht- und Kfz-Verträgen heißt der Abschnitt „Personen“ (Versicherungsnehmer und zugeordnete Personen). Wer nicht als versicherte Person im Dokument steht, ist mit „aus den Dokumenten zugeordnet“ bzw. „aus deinen Angaben“ gekennzeichnet; ändern lässt sich das unter „Angaben korrigieren“ → Personen.",
+        "Unter jedem Namen stehen die <b>Tarife</b>. Aufgeklappt unter den Personen je Tarif: was versichert ist (Satz aus dem Dokument), „Versichert gegen“ (Gefahren), Umfang und Bausteine (✓ versichert, ✗ nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils.",
         "<b>Originalbeschreibung</b> antippen: der vollständige Wortlaut aus dem Dokument mit Quelle und Datum (antippen öffnet das Dokument) – bei Sachversicherungen Abschnitt und Leistungsübersicht, bei Kfz der gewählte Schutz und das AKB-Kapitel, bei Kranken die Tarifzeile und Kurzerläuterung. Nennt nur die Übersicht des Versicherers einen Teil (z. B. Schutzbrief), fehlt der Text, bis die Police in Paperless oder Drive liegt.",
         "In der Leistungsübersicht steht je Zeile die Leistung mit ihrer Grenze rechts (z. B. „bis 10.000 EUR“) oder ✓ für versichert. Bei Kfz nennt der Versicherungsschein nur Leistung und Selbstbeteiligung – die AKB liegen ihm nicht bei; enthält ein Dokument die AKB in lesbarer (einspaltiger) Form, kommt das passende Kapitel dazu.",
         "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
@@ -1834,10 +1850,58 @@ class PebsVersicherungenKarte extends HTMLElement {
     const aend = (v.aenderungen || []).map((a) => `<li>${datum(a.von)} → ${datum(a.bis)}: ${eur(a.alt)} → ${eur(a.neu)} <b class="${a.differenz > 0 ? "rauf" : "runter"}">${a.prozent > 0 ? "+" : ""}${fmtZahl(a.prozent, 1)} %</b>${a.zahlweise_alt !== a.zahlweise_neu ? ` <small>(${esc(a.zahlweise_alt || "–")} → ${esc(a.zahlweise_neu || "–")})</small>` : ""}</li>`).join("");
     const docs = (v.dokumente || []).slice().reverse().map((dk) => `<li>${datum(dk.datum)} · ${this._dateiTitel(dk)} <small>${esc(dk.art || "")}</small>${this._dateiPfad(dk)}</li>`).join("");
     const bef = befunde.map((b) => this._befund(b, true)).join("");
-    return `<div class="v-detail">${this._tarifeHtml(v)}${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
+    return `<div class="v-detail">${this._personenHtml(v)}${this._tarifeHtml(v)}${fakten}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
       ${this._d.rueckfragen ? `<h4>Rückfragen an Claude</h4>${this._auftraegeHtml({ art: "vertrag", id: v.id })}<div class="knoepfe klein">${this._frageDetails({ art: "vertrag", id: v.id }, "Frage zu diesem Vertrag")}</div>` : ""}
       <details class="bearbeiten"><summary><ha-icon icon="mdi:pencil-outline"></ha-icon> Angaben korrigieren</summary>${this._vertragForm(v)}</details></div>`;
+  }
+
+  // ------------------------------------------------------------------ Versicherte Personen
+
+  // Über den Tarifen: wer versichert ist (laut Dokument), dazu zugeordnete Personen und der Versicherungsnehmer
+  _personenHtml(v) {
+    const versicherung = ["versicherung", "vorsorge"].includes(v.art);
+    const zeilen = (v.versicherte || []).map((p) => ({ ...p, versichert: true }));
+    for (const id of v.personen || []) if (!zeilen.some((z) => z.person === id)) zeilen.push({ person: id, zugeordnet: true });
+    const vn = v.versicherungsnehmer?.name ? v.versicherungsnehmer : null;
+    if (vn) {
+      const z = zeilen.find((x) => (vn.person && x.person === vn.person) || (x.name && nameNorm(x.name) === nameNorm(vn.name)));
+      if (z) Object.assign(z, { vn: true, vnName: vn.name, geburt: z.geburt || vn.geburt });
+      else zeilen.push({ ...vn, nurVn: true, vn: true });
+    }
+    const titel = versicherung && ((v.versicherte || []).length || v.personenbezogen) ? "Versicherte Personen" : "Personen";
+    if (!zeilen.length) {
+      if (!versicherung || !v.personenbezogen || v.status === "beendet") return "";
+      return `<h4>${titel}</h4><div class="leer klein">In den Dokumenten steht keine versicherte Person – unter „Angaben korrigieren“ lässt sie sich zuordnen.</div>`;
+    }
+    const rolle = v.art === "sparen" ? "Vertragsinhaber" : "Versicherungsnehmer";
+    const manuell = Array.isArray(v.eingabe?.personen);
+    const laut = (q) => (q ? `laut ${esc(ART_TEXT[q.art] || "Dokument")}${q.datum ? ` vom ${datum(q.datum)}` : ""}` : "");
+    const html = zeilen.map((p) => {
+      const ha = p.person ? this._person(p.person) : "";
+      const name = p.name || p.vnName || ha;
+      const zusatz = ha && !nameNorm(name).split(" ").includes(nameNorm(ha)) ? ` <small>(${esc(ha)})</small>` : "";
+      const jahre = alterAm(p.geburt) ?? p.alter;
+      const daten = [p.geburt ? `geb. ${datum(p.geburt)}` : "", jahre !== null && jahre !== undefined ? `${jahre} Jahre` : ""].filter(Boolean).join(" · ");
+      const chips = [
+        p.vn ? `<span class="chip"><ha-icon icon="mdi:account-tie"></ha-icon>${rolle}</span>` : "",
+        ...(p.tarife || []).map((t) => `<span class="chip"><ha-icon icon="mdi:file-document-outline"></ha-icon>${esc(t)}</span>`),
+      ].join("");
+      const herkunft = p.versichert ? laut(p.quelle)
+        : p.nurVn ? laut(vn.quelle)
+          : manuell ? "aus deinen Angaben" : p.vn ? "" : "aus den Dokumenten zugeordnet";
+      return `<div class="vp${p.nurVn ? " nur-vn" : ""}">${this._personBild(p.person, p.nurVn)}<div class="vp-text">
+        <div><b>${esc(name)}</b>${zusatz}${daten ? ` <span class="vp-daten">· ${daten}</span>` : ""}</div>
+        ${chips ? `<div class="chips">${chips}</div>` : ""}${herkunft ? `<div class="klein grau">${herkunft}</div>` : ""}</div></div>`;
+    }).join("");
+    return `<h4>${titel}</h4><div class="vp-liste">${html}</div>`;
+  }
+
+  // Bild der Person aus Home Assistant, sonst ein Symbol
+  _personBild(id, vn) {
+    const bild = id ? this._hass?.states?.[id]?.attributes?.entity_picture : null;
+    if (bild) return `<img class="vp-bild" src="${esc(bild)}" alt="">`;
+    return `<span class="vp-bild"><ha-icon icon="${vn ? "mdi:account-tie" : id ? "mdi:account" : "mdi:account-outline"}"></ha-icon></span>`;
   }
 
   // ------------------------------------------------------------------ Tarife
@@ -1891,7 +1955,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
     const k = `${v.id}:${i}`;
     const q = t.quelle;
-    const von = q ? ` – ${esc({ police: "Versicherungsschein", nachtrag: "Nachtrag", anpassung: "Beitragsanpassung", beitragsrechnung: "Beitragsrechnung", angebot: "Antrag" }[q.art] || "Dokument")}${q.datum ? ` vom ${datum(q.datum)}` : ""}` : "";
+    const von = q ? ` – ${esc(ART_TEXT[q.art] || "Dokument")}${q.datum ? ` vom ${datum(q.datum)}` : ""}` : "";
     const bed = t.bedingungen ? `${q ? " + " : " – "}Bedingungen ${esc(t.bedingungen.kapitel)}` : "";
     return `<details class="t-text" data-tarif-text="${esc(k)}"${this._tarifAuf.has(k) ? " open" : ""}><summary><ha-icon icon="mdi:text-box-search-outline"></ha-icon> Originalbeschreibung${von}${bed}</summary><div class="t-inhalt">${this._tarifInhalt(k)}</div></details>`;
   }
@@ -2522,6 +2586,12 @@ class PebsVersicherungenKarte extends HTMLElement {
       .befund.ziel { box-shadow: 0 0 0 2px var(--akzent); }
       .v-tarife { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
       .v-tarife ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .vp-liste { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }
+      .vp { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+      .vp-bild { width: 32px; height: 32px; border-radius: 50%; flex: none; object-fit: cover; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ink2) 12%, transparent); color: var(--ink2); }
+      .vp-bild ha-icon { --mdc-icon-size: 20px; }
+      .vp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; } .vp-daten { color: var(--ink2); }
+      .vp .chips { flex: none; } .vp.nur-vn { border-style: dashed; }
       .tarife { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
       .tarif { border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; }
       .t-kopf { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }

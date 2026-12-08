@@ -50,6 +50,15 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.
+- **Versicherte Personen:** Aufgeklappt steht über den Tarifen, wer versichert ist – Name, Geburtsdatum und Alter, die
+  eigenen Tarife und wer Versicherungsnehmer ist, mit Dokument und Datum. Erkannt wird „Versicherte Person: …“ bzw.
+  die Liste unter „Versicherte Person(en):“ in Police, Nachtrag oder Beitragsrechnung (auch verlesen, Kennungen der
+  Texterkennung dazwischen werden übersprungen) und „Versicherungsnehmer:“ – in der Übersicht des Versicherers für
+  alle ihre Verträge. Ein Name zählt nur mit bekanntem Vornamen (Person in Home Assistant) oder Geburtsdatum, Sätze
+  wie „für jede versicherte Person …“ nicht. Folgt einer Person eine Tariftabelle (Nachtrag der Krankenversicherung je
+  versicherte Person), gehören deren Tarife zu ihr. Die versicherten Personen bestimmen auch die Personen des Vertrags
+  (Filter, Beiträge je Person) – Briefkopf und Anschreiben nennen oft weitere Namen. Bei Haus-, Haftpflicht- und
+  Kfz-Verträgen heißt der Abschnitt „Personen“; eigene Angaben gehen vor.
 - **Tarife und versicherte Risiken:** Jeder Vertrag nennt seine Tarife (in der Liste unter dem Namen), aufgeklappt je
   Tarif: „Was ist versichert?“ in den Worten des Versicherers, versicherte Gefahren, Umfang und Bausteine
   (versichert / nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils. Erkannt werden

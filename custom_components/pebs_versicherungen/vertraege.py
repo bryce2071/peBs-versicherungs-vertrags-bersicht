@@ -5,6 +5,7 @@ Standmitteilungen. Zusammengehörig ist, was dieselbe Vertragsnummer trägt (in 
 Texterkennung werden zusammengelegt). Daraus entstehen:
 
 - der aktuelle Stand (Beitrag, Zahlweise, Status, Personen, Werte …) – das jüngste Dokument gewinnt,
+- die versicherten Personen (Name, Geburtsdatum, Alter, ihre Tarife) und der Versicherungsnehmer laut Dokumenten,
 - der Preisverlauf (alle Beiträge mit Datum) und die Änderungen darin,
 - Vorgänger/Nachfolger (z. B. ein Paket wird auf ein neues Produkt mit neuer Nummer umgestellt),
 - die Tarife mit versicherten Risiken – je Tarif aus dem jüngsten Dokument, der Originaltext aus dem ausführlichsten
@@ -25,7 +26,7 @@ from collections import Counter
 from typing import Any
 
 from . import konto, wissen
-from .auslesen import _aehnlich, geschwister, jahresbeitrag, nummer_norm, nummern_im_titel
+from .auslesen import _aehnlich, geschwister, gleiche_person, jahresbeitrag, nummer_norm, nummern_im_titel
 
 # Felder, die eine Eingabe überschreiben darf
 EINGABE_FELDER = (
@@ -405,7 +406,9 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
 
     personen: list[str] = []
     for f in fakten:
-        for p in f.get("personen") or []:
+        # „Versicherte Person“ laut Dokument geht vor – Briefkopf und Anschreiben nennen oft weitere Namen
+        versichert = [p["person"] for p in f.get("versicherte") or [] if p.get("person")]
+        for p in versichert or f.get("personen") or []:
             if p not in personen:
                 personen.append(p)
 
@@ -416,7 +419,11 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
         "bausteine": letzter("bausteine") or [], "umfang": letzter("umfang") or [], "sb": letzter("sb"),
         "summe": letzter("summe"),
         "wohnflaeche": letzter("wohnflaeche"), "fonds": letzter("fonds") or [], "arbeitgeber": bool(letzter("arbeitgeber")),
+        "versicherte": _versicherte_aus(eintraege),
     }
+    vn = _versicherungsnehmer_aus(eintraege)
+    if vn:
+        v["versicherungsnehmer"] = vn
 
     # Beitrag: jüngster wirksamer Stand bis heute, dazu ein angekündigter künftiger
     preise = []
@@ -550,6 +557,55 @@ def _vertrag_bauen(k: str, eintraege: list[tuple[dict, dict]], roh: Counter | No
                                "quelle": b.get("quelle"), "url": b.get("url")})
     v["zuletzt_gesehen"] = max((str(b.get("datum") or "") for b, _f in alle), default=None)
     return v
+
+
+def _quelle(b: dict[str, Any]) -> dict[str, Any]:
+    return {"dokument": dok_schluessel(b), "titel": b.get("titel"), "datum": b.get("datum"), "art": b.get("art")}
+
+
+def _versicherte_aus(eintraege: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Versicherte Personen aus allen Dokumenten des Vertrags: je Person die Angaben des jüngsten Dokuments, Lücken
+    (Geburtsdatum, Tarife) aus älteren. Nachträge der Krankenversicherung nennen nur, wessen Beitrag sich ändert –
+    deshalb bleiben auch Personen aus älteren Dokumenten stehen (mit ihrem Stand)."""
+    aus: list[dict[str, Any]] = []
+    for b, f in sorted(eintraege, key=lambda bf: str(bf[0].get("datum") or "")):
+        for p in f.get("versicherte") or []:
+            neu = {k: w for k, w in p.items() if w not in (None, "", [])}
+            if not neu.get("name"):
+                continue
+            neu["stand"] = str(b.get("datum") or "")[:10] or None
+            neu["quelle"] = _quelle(b)
+            alt = next((q for q in aus if gleiche_person(q, neu)), None)
+            if alt is None:
+                aus.append(neu)
+                continue
+            if alt.get("person") and not neu.get("person"):
+                neu["name"] = alt["name"]  # verlesener Name im jüngeren Dokument
+            for k in ("person", "geburt", "tarife"):
+                if not neu.get(k) and alt.get(k):
+                    neu[k] = alt[k]
+            aus[aus.index(alt)] = neu
+    return aus
+
+
+def _versicherungsnehmer_aus(eintraege: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any] | None:
+    """Versicherungsnehmer aus dem jüngsten eigenen Dokument, sonst aus der Übersicht des Versicherers."""
+    for nur_eigene in (True, False):
+        for b, f in sorted(eintraege, key=lambda bf: str(bf[0].get("datum") or ""), reverse=True):
+            vn = f.get("versicherungsnehmer")
+            if vn and vn.get("name") and (not nur_eigene or f.get("quelle_art") != "uebersicht"):
+                return {**vn, "stand": str(b.get("datum") or "")[:10] or None, "quelle": _quelle(b)}
+    return None
+
+
+def alter(geburt: str | None, heute: str) -> int | None:
+    """Alter in vollen Jahren am Tag ``heute``."""
+    try:
+        g = datetime.date.fromisoformat(str(geburt)[:10])
+        h = datetime.date.fromisoformat(str(heute)[:10])
+    except (TypeError, ValueError):
+        return None
+    return h.year - g.year - ((h.month, h.day) < (g.month, g.day))
 
 
 # Woher der Originaltext eines Tarifs kommt: Police und Nachtrag beschreiben den Schutz am vollständigsten
@@ -804,8 +860,8 @@ def _manuell(m: dict[str, Any], heute: str) -> dict[str, Any]:
     v = {"id": m.get("id") or vertrag_id(k), "schluessel": k, "nummer": m.get("nummer") or "", "nummern": [],
          "versicherer": m.get("versicherer") or m.get("bank"), "vermittler": None,
          "produkt": m.get("produkt") or m.get("name"), "sparten": sp, "personen": list(m.get("personen") or []),
-         "objekt": m.get("objekt"), "quelle": "manuell", "bausteine": [], "umfang": list(m.get("umfang") or []),
-         "sb": m.get("sb"), "summe": m.get("summe"),
+         "versicherte": [], "objekt": m.get("objekt"), "quelle": "manuell", "bausteine": [],
+         "umfang": list(m.get("umfang") or []), "sb": m.get("sb"), "summe": m.get("summe"),
          "wohnflaeche": m.get("wohnflaeche"), "fonds": [], "arbeitgeber": bool(m.get("arbeitgeber")),
          "beitrag": beitrag, "zahlweise": m.get("zahlweise"),
          "jahresbeitrag": jahresbeitrag(beitrag, m.get("zahlweise")) if beitrag is not None else None,
@@ -829,6 +885,11 @@ def _abgeleitet(v: dict[str, Any], heute: str) -> None:
     v["hauptsparte"] = haupt
     v["kategorie"] = wissen.kategorie(haupt)
     v["art"] = wissen.art_von(haupt)
+    v["personenbezogen"] = haupt in wissen.PERSONEN_SPARTEN
+    for p in [*(v.get("versicherte") or []), v.get("versicherungsnehmer") or {}]:
+        a = alter(p.get("geburt"), heute)
+        if a is not None:
+            p["alter"] = a
     if v.get("ende") and v["ende"] < heute and v.get("status") not in ("beendet",):
         v["status"] = "beendet"
     namen = [wissen.sparte_name(s) for s in v["sparten"][:3]]

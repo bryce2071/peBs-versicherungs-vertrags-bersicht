@@ -556,6 +556,12 @@ def vertrag_kontext(v: dict[str, Any]) -> dict[str, Any]:
     """Alles Wichtige zu einem Vertrag (Preisverlauf, Abbuchungen, Dokumente mit Schlüssel zum Nachlesen)."""
     k = {f: v[f] for f in _VERTRAG_FELDER if not _leer(v.get(f))}
     k["sparten_namen"] = [wissen.sparte_name(s) for s in v.get("sparten") or []]
+    # versicherte Personen mit Alter (Beiträge für Zahn, Kranken, Unfall hängen davon ab) – ohne Geburtsdatum
+    if v.get("versicherte"):
+        k["versicherte_personen"] = [{f: p[f] for f in ("name", "alter", "tarife") if not _leer(p.get(f))}
+                                     for p in v["versicherte"]]
+    if (v.get("versicherungsnehmer") or {}).get("name"):
+        k["versicherungsnehmer"] = v["versicherungsnehmer"]["name"]
     if (v.get("bewertung") or {}).get("text"):
         k["bewertung"] = v["bewertung"]["text"]
     if v.get("verlauf"):
