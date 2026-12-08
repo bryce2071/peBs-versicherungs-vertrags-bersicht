@@ -193,7 +193,9 @@
     },
     "auftrag_thema": {
       "options": {
-        "freistellung": "Freistellungsaufträge"
+        "freistellung": "Freistellungsaufträge",
+        "dokumente": "Dokumente",
+        "wissen": "Wissen"
       }
     }
   },
@@ -528,7 +530,7 @@
     },
     "auftrag": {
       "name": "Rückfrage an Claude",
-      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen, eine aus der Antwort angelegte Aufgabe merken.",
+      "description": "Frage oder Auftrag an Claude zu einem Befund, einem Vertrag, einem Dokument, einem Eintrag im Tab „Wissen“, einem Thema oder allgemein – sofort, später oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des peBs Assistenten. Außerdem: abbrechen, entfernen, als gelesen markieren, Vorschlag übernehmen, eine aus der Antwort angelegte Aufgabe merken.",
       "fields": {
         "aktion": {
           "name": "Aktion",
@@ -541,6 +543,14 @@
         "vertrag_id": {
           "name": "Vertrag",
           "description": "ID des Vertrags (wenn kein Befund angegeben ist). Ohne beides: allgemeine Frage."
+        },
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel des Dokuments (z. B. paperless:123 oder drive:/…), wenn kein Befund und kein Vertrag angegeben ist."
+        },
+        "wissen": {
+          "name": "Wissen",
+          "description": "Kennung eines Eintrags im Tab „Wissen“ (z. B. tagesgeld)."
         },
         "thema": {
           "name": "Thema",

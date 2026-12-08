@@ -84,15 +84,16 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Beitragsrückgewähr (garantierte Leistung gegen Einzahlungen), Fondspolicen (Kosten, Policendarlehen), Bausparen,
   Betriebsrente (Arbeitgeberzuschuss), Krypto-Gebühren. Jeder Befund lässt sich beantworten („ist so gewollt“,
   „habe ich geändert“, Notiz) und bleibt im Verlauf.
-- **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“), zu den
-  Freistellungsaufträgen (im eigenen Tab) und allgemein (oben in der Prüfung) eine Frage oder einen Auftrag an Claude
-  stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
+- **Rückfrage an Claude:** Zu jedem Befund, zu jedem Vertrag (im Vertrag unter „Verträge“), zu jedem Dokument
+  (Tab „Dokumente“ – Claude bekommt dessen Text), zu jeder Anlageform im Tab „Wissen“ (mit der Übersicht der
+  Verträge), zu den Freistellungsaufträgen, allen Dokumenten und dem Wissen (je oben im Tab) und allgemein (oben in
+  der Prüfung) eine Frage oder einen Auftrag an Claude stellen – sofort, in 1–12 Stunden, heute Mittag, heute Abend,
   morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet wird sie von der geplanten Claude-Aufgabe des
   [peBs Assistenten](https://github.com/bryce2071/peBs-Assistent) (ohne eigene Aufgabe und ohne eigenen Token; den
   Sofort-Start übernimmt der Assistent ab 1.4.0 mit `pebs_assistent.claude_starten` – mit Sammelpause und erst nach
   einem gerade laufenden Lauf). Claude liest dafür die Vertragsdaten, Preisverlauf, Abbuchungen und bei
   Bedarf die Vertragsdokumente, sucht in peBs Kontoauszüge und Paperless und schlägt allgemeines Wissen nach – nur
-  lesend. Die Antwort steht beim Befund bzw. Vertrag, mit Quellen und Vorschlägen (Befund beantworten,
+  lesend. Die Antwort steht beim Befund, Vertrag, Dokument bzw. Eintrag, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
   „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
 - **Antwort weitergeben:** Unter jeder Antwort **Kopieren** (nur die Antwort – auch ohne HTTPS), **Teilen** (Frage,
@@ -101,6 +102,10 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   [peBs Familienaufgaben](https://github.com/bryce2071/peBs-ha_familytasks) (ab 1.10.0) öffnet sich über der Karte,
   vorausgefüllt mit Befund bzw. Vertrag, Frage, kompletter Antwort, Vorschlägen und Quellen – ergänzen, speichern.
   Danach steht unter der Antwort ein Link, der direkt zur Aufgabe springt.
+- **Dokument oder Wissen weitergeben:** Jedes Dokument hat dieselben Knöpfe **Kopieren**, **Teilen** (weiterleiten
+  an eine App) und **Als Aufgabe** – mit Titel, Datum, Art, Versicherer, Verträgen und dem Link zu Paperless bzw. dem
+  Ordner in Synology Drive (die Datei selbst nicht). Ebenso jeder Eintrag im Tab „Wissen“ (Text, Risiko,
+  Verfügbarkeit, Quelle und Stand).
 - **Steuern:** Was gehört wo in die Steuererklärung, wann und warum (Vorsorgeaufwand, Anlage KAP, Anlage SO,
   Altverträge, Betriebsrente, Wohnungsbauprämie), Abgabefristen und eine Kurzfassung der Freistellungsaufträge.
 - **Freistellungsaufträge (eigener Tab):** Je Sparer-Pauschbetrag („Topf“) – Ehepaar gemeinsam 2.000 €, jedes Kind
@@ -169,8 +174,10 @@ Versicherung ohne Dokument), `vertrag_loeschen`, `dokument_zuordnen`, `befund_be
 Jahressteuerbescheinigung), `krypto_kauf_speichern`, `probelauf` (eingefügten Text oder ein
 vorhandenes Dokument testweise auslesen – mit Textauszug ab Zeichen `ab`, erkannten Nummern, Tarifen und Zuordnung),
 `tarif_text` (Originalwortlaut der Tarife eines Vertrags aus den Dokumenten, für die Karte), `auftrag` (Rückfrage an
-Claude stellen, abbrechen, entfernen, Vorschlag übernehmen, daraus angelegte Aufgabe merken). Für die Claude-Aufgabe: `offene_auftraege` (fällige
-Rückfragen mit Befund, Verträgen und früheren Antworten; mit `nur_anzahl` nur die Zahl), `dokument_lesen` (Text eines
+Claude stellen – zu `befund_id`, `vertrag_id`, `dokument`, `wissen`, `thema` oder allgemein –, abbrechen, entfernen,
+Vorschlag übernehmen, daraus angelegte Aufgabe merken). Für die Claude-Aufgabe: `offene_auftraege` (fällige
+Rückfragen mit Befund, Verträgen, Dokument samt Text bzw. Wissen-Eintrag und früheren Antworten; mit `nur_anzahl` nur
+die Zahl), `dokument_lesen` (Text eines
 Vertragsdokuments, nur lesen), `auftrag_speichern` (Antwort mit Vorschlägen und Quellen).
 
 ## Datenschutz
@@ -182,7 +189,8 @@ und hält ihn nur kurz im Arbeitsspeicher. Von Kontoauszügen nur die Abbuchunge
 Verwendungszweck ohne Referenzen). Der Finanzguru-Export und die Buchungen aus peBs Kontoauszüge werden nur im
 Arbeitsspeicher ausgewertet und nicht gespeichert; IBANs und Kontonummern werden daraus gar nicht erst gelesen.
 Gespeichert werden nur eigene Angaben (Freistellungsaufträge, Erträge von Hand, Zuordnung der Personen). Für Rückfragen bekommt die Claude-Aufgabe
-die betroffenen Vertragsdaten und auf Anfrage den Text eines Vertragsdokuments – IBANs und lange Nummern (Konto-,
+die betroffenen Vertragsdaten und auf Anfrage (bzw. bei einer Frage zu einem Dokument gleich) den Text eines
+Vertragsdokuments – IBANs und lange Nummern (Konto-,
 Kartennummern) sind darin unkenntlich gemacht, Vertragsnummern bleiben. Claude ändert nichts selbst; Vorschläge
 übernimmt man in der Karte. Das Repository enthält nur erfundene Beispieldaten.
 

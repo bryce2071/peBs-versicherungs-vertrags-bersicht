@@ -349,38 +349,39 @@ def abgabefrist(jahr: int, beraten: bool = False) -> str:
 
 
 # ---------------------------------------------------------------- Geldanlage-Wissen (sachlich, keine Empfehlung)
+# „id“ bleibt fest: Rückfragen an Claude zu einem Eintrag beziehen sich darauf.
 
 ANLAGE_WISSEN = [
     {
-        "titel": "Tagesgeld und Festgeld",
+        "id": "tagesgeld", "titel": "Tagesgeld und Festgeld",
         "text": "Einlagen sind in der EU je Person und Bank bis 100.000 € gesetzlich abgesichert. Zinsen sind "
                 "Kapitalerträge: bis zum Sparer-Pauschbetrag (1.000 €, bei Zusammenveranlagung 2.000 €) "
                 "steuerfrei, wenn ein Freistellungsauftrag vorliegt.",
         "risiko": "niedrig", "verfuegbar": "Tagesgeld täglich, Festgeld erst zum Laufzeitende",
     },
     {
-        "titel": "Bundeswertpapiere und Geldmarktfonds",
+        "id": "geldmarkt", "titel": "Bundeswertpapiere und Geldmarktfonds",
         "text": "Geldmarktfonds/-ETFs bilden kurzfristige Zinsen nach und sind täglich handelbar; sie sind "
                 "Sondervermögen, aber nicht über die Einlagensicherung geschützt. Bundeswertpapiere lassen sich über "
                 "Banken und Broker kaufen.",
         "risiko": "niedrig bis mittel", "verfuegbar": "börsentäglich",
     },
     {
-        "titel": "Breit gestreute Aktien-ETFs",
+        "id": "etf", "titel": "Breit gestreute Aktien-ETFs",
         "text": "Langfristig höhere Ertragschancen, aber deutliche Schwankungen. Laufende Kosten breiter Index-ETFs "
                 "liegen oft bei 0,1–0,3 % im Jahr, aktiv gemanagte Fonds häufig bei 1–2 %. Ab 2027 gibt es das "
                 "staatlich geförderte Altersvorsorgedepot.",
         "risiko": "mittel bis hoch", "verfuegbar": "börsentäglich", "q": "avd",
     },
     {
-        "titel": "Daytrading",
+        "id": "daytrading", "titel": "Daytrading",
         "text": "Eine Studie mit allen 19.646 neuen Daytradern im brasilianischen Terminmarkt (2013–2015) fand: 97 % "
                 "derer, die länger als 300 Tage durchhielten, machten Verlust; nur 1,1 % verdienten mehr als den "
                 "Mindestlohn. Gewinne sind zudem voll steuerpflichtig.",
         "risiko": "sehr hoch", "verfuegbar": "–", "q": "daytrading",
     },
     {
-        "titel": "Bitcoin und andere Kryptowerte",
+        "id": "krypto", "titel": "Bitcoin und andere Kryptowerte",
         "text": "Sehr hohe Schwankungen. Gewinne sind nach mehr als einem Jahr Haltedauer steuerfrei, davor "
                 "steuerpflichtig (Freigrenze 1.000 € im Jahr für alle privaten Veräußerungsgeschäfte). Seit Juli 2026 "
                 "dürfen in der EU nur Anbieter mit MiCA-Lizenz Kryptodienste anbieten.",

@@ -1,7 +1,7 @@
 # Rückfragen an Claude – Ergänzung der geplanten Claude-Aufgabe
 
-Rückfragen aus „peBs Versicherungen & Verträge“ (zu einem Befund, einem Vertrag, zu den Freistellungsaufträgen oder
-allgemein) beantwortet die
+Rückfragen aus „peBs Versicherungen & Verträge“ (zu einem Befund, einem Vertrag, einem Dokument, einem Eintrag im
+Tab „Wissen“, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen oder allgemein) beantwortet die
 geplante Claude-Aufgabe des **peBs Assistenten** – dieselbe, die dort die Dokumente auswertet und dessen eigene
 Rückfragen beantwortet (Vorlage: `docs/auswertung-vorlage.md` im Repository peBs-Assistent). Eine eigene Aufgabe oder
 ein eigener Token ist nicht nötig:
@@ -41,14 +41,16 @@ Lauf) gelten auch hier.
 
 ## 5. Rückfragen zu Versicherungen & Verträgen (nur wenn versicherungen_offen größer als 0 ist)
 
-<Name> kann in „peBs Versicherungen & Verträge“ zu einem Befund, einem Vertrag, den Freistellungsaufträgen oder
-allgemein fragen. `pebs_versicherungen.offene_auftraege {"max": 3}` → befunde (alle mit Kennung) und auftraege[] mit
-auftrag (Kennung v…), frage, bezug und allem dazu: befund (mit der bisherigen Antwort), vertraege[] (mit Abbuchungen
-und dokumente[] mit schluessel), frueher; bei Freistellungsaufträgen auch freistellung (Grenze, Aufträge, Erträge und
-Steuer je Bank und Jahr).
+<Name> kann in „peBs Versicherungen & Verträge“ zu Befunden, Verträgen, Dokumenten, Wissen, Freistellungsaufträgen
+oder allgemein fragen. `pebs_versicherungen.offene_auftraege {"max": 3}` → befunde (alle mit Kennung) und auftraege[]
+mit auftrag (Kennung v…), frage, bezug und allem dazu: befund (mit der bisherigen Antwort), vertraege[] (mit
+Abbuchungen und dokumente[] mit schluessel), frueher; bei Freistellungsaufträgen auch freistellung (Grenze, Aufträge,
+Erträge und Steuer je Bank und Jahr); zu einem Dokument dokument mit text (schon gelesen); zu Wissen der Eintrag bzw.
+alle und uebersicht der Verträge.
 
 - **Vertragsdokumente lesen:** `pebs_versicherungen.dokument_lesen {"dokument": "<schluessel>"}` → titel, datum, text;
   höchstens etwa 4 je Rückfrage.
+- **Wissen:** aktuelle Werte (Zinsen, Grenzen) im Web prüfen.
 - **Abbuchungen** mit kontoauszug_suchen (z. B. Vertragsnummer als suche, richtung „aus“), **weitere Dokumente** mit
   paperless_suchen – wie in Schritt 4.
 - **Freistellungsaufträge:** aus freistellung antworten (wo wurde Steuer einbehalten, passt die Verteilung, was ist bis

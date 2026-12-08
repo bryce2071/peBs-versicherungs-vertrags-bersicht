@@ -287,6 +287,62 @@ def test_thema_freistellung():
     assert "freistellung" not in k
 
 
+def test_dokument_und_wissen():
+    ergebnis = copy.deepcopy(ERGEBNIS)
+    ergebnis["dokumente"][0].update(datum="2025-01-01", art="beitragsrechnung", versicherer="Musterversicherung",
+                                    quelle="paperless")
+    ergebnis["dokumente"].append({"schluessel": "paperless:12", "titel": "Übersicht aller Verträge", "art": "uebersicht",
+                                  "vertraege": ["v_kfz1", "v_kfz2", "v_rs", "v_alt"]})
+    ergebnis["dokumente"].append({"schluessel": "paperless:13", "titel": "Werbung", "vertraege": [], "ignoriert": True})
+    ergebnis["anlage_wissen"] = [{"id": "tagesgeld", "titel": "Tagesgeld", "text": "Einlagensicherung …",
+                                  "risiko": "niedrig", "verfuegbar": "täglich"},
+                                 {"id": "etf", "titel": "ETFs", "text": "Schwankungen …", "risiko": "mittel",
+                                  "verfuegbar": "börsentäglich", "q": "avd"}]
+    ergebnis["quellen"] = {"avd": {"name": "Beispielquelle", "url": "https://www.example.org/avd"}}
+
+    assert rf.bezug_aus(None, None, None, "paperless:11") == {"art": "dokument", "id": "paperless:11"}
+    assert rf.bezug_aus(None, None, "wissen", None, "etf") == {"art": "wissen", "id": "etf"}
+    assert rf.bezug_aus(None, None, "dokumente") == {"art": "thema", "id": "dokumente"}
+    assert rf.bezug_schluessel({"art": "dokument", "id": "paperless:11"}) == "dokument:paperless:11"
+    assert rf.bezug_schluessel({"art": "wissen", "id": "etf"}) == "wissen:etf"
+    assert rf.bezug_titel({"art": "dokument", "id": "paperless:11"}, ergebnis) == "Beitragsrechnung Kfz"
+    assert rf.bezug_titel({"art": "dokument", "id": "paperless:99"}, ergebnis) == ""
+    assert rf.bezug_titel({"art": "wissen", "id": "etf"}, ergebnis) == "ETFs"
+    assert rf.bezug_titel({"art": "thema", "id": "wissen"}, ergebnis) == "Wissen"
+
+    # Dokument mit einem Vertrag: Dokument kurz und der Vertrag mit allem
+    k = rf.frage_kontext(_a("v1", bezug={"art": "dokument", "id": "paperless:11"}), ergebnis, [])
+    assert k["dokument"] == {"schluessel": "paperless:11", "titel": "Beitragsrechnung Kfz", "datum": "2025-01-01",
+                             "art": "beitragsrechnung", "versicherer": "Musterversicherung", "quelle": "paperless",
+                             "vertraege": ["Kfz · XY-AB 123"]}
+    assert [v["id"] for v in k["vertraege"]] == ["v_kfz1"] and "abbuchungen" in k["vertraege"][0]
+    # Übersicht mit vielen Verträgen: nur kurz
+    k = rf.frage_kontext(_a("v2", bezug={"art": "dokument", "id": "paperless:12"}), ergebnis, [])
+    assert [v["id"] for v in k["vertraege"]] == ["v_kfz1", "v_kfz2", "v_rs", "v_alt"]
+    assert "abbuchungen" not in k["vertraege"][0] and "verwandte_vertraege" not in k
+    # Dokument nicht mehr da
+    k = rf.frage_kontext(_a("v3", bezug={"art": "dokument", "id": "paperless:99"}), ergebnis, [])
+    assert k["dokument"] == {"schluessel": "paperless:99"} and "nicht mehr" in k["hinweis"] and k["vertraege"] == []
+    # Eintrag im Tab Wissen: mit Quelle und der Übersicht des Haushalts
+    k = rf.frage_kontext(_a("v4", bezug={"art": "wissen", "id": "etf"}), ergebnis, [])
+    assert k["wissen"] == {"id": "etf", "titel": "ETFs", "risiko": "mittel", "verfuegbar": "börsentäglich",
+                           "text": "Schwankungen …",
+                           "quellen": [{"name": "Beispielquelle", "url": "https://www.example.org/avd"}]}
+    assert [v["id"] for v in k["uebersicht"]["vertraege"]] == ["v_kfz1", "v_kfz2", "v_rs"]
+    k = rf.frage_kontext(_a("v5", bezug={"art": "wissen", "id": "weg"}), ergebnis, [])
+    assert "nicht mehr" in k["hinweis"] and "wissen" not in k
+    # Themen Dokumente und Wissen: alles kurz
+    k = rf.frage_kontext(_a("v6", bezug={"art": "thema", "id": "dokumente"}), ergebnis, [])
+    assert k["thema"] == "Dokumente" and k["dokumente_anzahl"] == 4
+    assert k["dokumente"][3] == {"schluessel": "paperless:13", "titel": "Werbung", "ignoriert": True}
+    k = rf.frage_kontext(_a("v7", bezug={"art": "thema", "id": "wissen"}), ergebnis, [])
+    assert [w["id"] for w in k["wissen"]] == ["tagesgeld", "etf"] and k["uebersicht"]["sparpotenzial"] == 643.0
+    # frühere Antworten zum selben Dokument
+    frueher = _a("v0", bezug={"art": "dokument", "id": "paperless:11"}, status="beantwortet", antwort="Ja.")
+    k = rf.frage_kontext(_a("v8", bezug={"art": "dokument", "id": "paperless:11"}), ergebnis, [frueher])
+    assert [x["antwort"] for x in k["frueher"]] == ["Ja."]
+
+
 def test_text_und_zaehler():
     assert rf.mehrzeilig("  a\r\n\r\n\r\n b \x07") == "a\n\nb"
     assert rf.text_kuerzen("x" * 100, 10, 10) == ("x" * 100, False)

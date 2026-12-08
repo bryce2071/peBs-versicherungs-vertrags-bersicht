@@ -320,8 +320,11 @@ class Rueckfragen:
         """Was mit der neuen Rückfrage passiert – als Meldung in der Karte."""
         jetzt = dt_util.now()
         st = self.assistent()
-        ort = {"befund": "beim Befund", "vertrag": "beim Vertrag",
-               "thema": "im Tab „Freistellungsaufträge“"}.get((a.get("bezug") or {}).get("art"), "hier")
+        bezug = a.get("bezug") or {}
+        ort = {"befund": "beim Befund", "vertrag": "beim Vertrag", "dokument": "beim Dokument",
+               "wissen": "beim Eintrag im Tab „Wissen“"}.get(bezug.get("art"), "hier")
+        if bezug.get("art") == "thema":
+            ort = f"im Tab „{rueckfragen.THEMEN.get(str(bezug.get('id') or ''), 'Prüfung')}“"
         if not st["da"]:
             return ("Gespeichert. Beantwortet wird die Rückfrage von der Claude-Aufgabe des peBs Assistenten – der ist "
                     "in Home Assistant gerade nicht eingerichtet oder nicht geladen.")
@@ -379,7 +382,8 @@ class Rueckfragen:
 
     def _neu(self, daten: dict[str, Any], jetzt: dt.datetime) -> dict[str, Any]:
         erg = self.u.ergebnis or {}
-        bezug = rueckfragen.bezug_aus(daten.get("befund_id"), daten.get("vertrag_id"), daten.get("thema"))
+        bezug = rueckfragen.bezug_aus(daten.get("befund_id"), daten.get("vertrag_id"), daten.get("thema"),
+                                      daten.get("dokument"), daten.get("wissen"))
         if bezug["art"] == "allgemein":
             bezug["titel"] = "Allgemeine Frage"
         elif bezug["art"] == "thema":
@@ -389,8 +393,9 @@ class Rueckfragen:
                 raise ServiceValidationError("Die Übersicht wird gerade berechnet – bitte gleich noch einmal senden.")
             bezug["titel"] = rueckfragen.bezug_titel(bezug, erg)
             if not bezug["titel"]:
-                raise ServiceValidationError("Unbekannter Befund." if bezug["art"] == "befund" else
-                                             "Unbekannter Vertrag.")
+                raise ServiceValidationError({"befund": "Unbekannter Befund.", "vertrag": "Unbekannter Vertrag.",
+                                              "dokument": "Unbekanntes Dokument.",
+                                              "wissen": "Unbekannter Eintrag im Tab „Wissen“."}[bezug["art"]])
         frage = rueckfragen.mehrzeilig(daten.get("text"), 1000)
         if not frage:
             raise ServiceValidationError("Bitte eine Frage oder einen Auftrag eingeben.")
@@ -486,7 +491,10 @@ class Rueckfragen:
         antwort["haushalt"] = rueckfragen.haushalt_kontext(erg)
         antwort["befunde"] = rueckfragen.befunde_liste(erg)
         for a in faellig[:maximal]:
-            antwort["auftraege"].append(rueckfragen.frage_kontext(a, erg, self.liste))
+            k = rueckfragen.frage_kontext(a, erg, self.liste)
+            if (k.get("bezug") or {}).get("art") == "dokument" and (k.get("dokument") or {}).get("titel"):
+                await self._dokument_text(k["dokument"])
+            antwort["auftraege"].append(k)
             a.update(status="laeuft", gestartet=iso(jetzt), versuche=int(a.get("versuche") or 0) + 1)
         self._geaendert()
         return antwort
@@ -507,6 +515,21 @@ class Rueckfragen:
         self._geaendert()
         self._termin_planen()
         return {"ok": True}
+
+    async def _dokument_text(self, dok: dict[str, Any]) -> None:
+        """Frage zu einem Dokument: dessen Text gleich mitgeben (wie bei dokument_lesen)."""
+        schluessel = dok.get("schluessel") or ""
+        if schluessel not in (self.u.daten.get("belege") or {}):
+            dok["text_fehler"] = "Text nicht vorhanden."
+            return
+        try:
+            inhalt = await self.u.async_text_holen(schluessel)
+        except Exception as err:  # noqa: BLE001 – der Grund geht an die Aufgabe
+            dok["text_fehler"] = f"Dokument nicht lesbar: {err}"
+            return
+        inhalt = rueckfragen.maskieren(str(inhalt or ""))
+        dok["text"], dok["text_gekuerzt"] = rueckfragen.text_kuerzen(inhalt, DOKUMENT_TEXT_KOPF, DOKUMENT_TEXT_ENDE)
+        dok["zeichen"] = len(inhalt)
 
     async def async_dokument_lesen(self, daten: dict[str, Any]) -> dict[str, Any]:
         """Text eines Dokuments, das die Integration kennt (Paperless oder Synology Drive) – nur lesen, IBAN und lange

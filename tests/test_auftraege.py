@@ -165,6 +165,42 @@ def test_rueckfrage_zum_thema_freistellung():
     laufen(ablauf())
 
 
+def test_rueckfrage_zu_dokument_und_wissen():
+    async def ablauf():
+        _, u, r, starts = _aufbau()
+        u.ergebnis["anlage_wissen"] = [{"id": "tagesgeld", "titel": "Tagesgeld", "text": "…", "risiko": "niedrig"}]
+        erg = await r.async_auftrag({"dokument": "paperless:11", "text": "Was steht drin?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint beim Dokument.")
+        assert r.liste[-1]["bezug"] == {"art": "dokument", "id": "paperless:11", "titel": "Beitragsrechnung Kfz"}
+        erg = await r.async_auftrag({"wissen": "tagesgeld", "text": "Was heißt das für uns?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint beim Eintrag im Tab „Wissen“.")
+        erg = await r.async_auftrag({"thema": "dokumente", "text": "Was fehlt?", "wann": "lauf"})
+        assert erg["hinweis"].endswith("die Antwort erscheint im Tab „Dokumente“.")
+        with pytest.raises(ServiceValidationError, match="Unbekanntes Dokument"):
+            await r.async_auftrag({"dokument": "paperless:99", "text": "?", "wann": "lauf"})
+        with pytest.raises(ServiceValidationError, match="Unbekannter Eintrag"):
+            await r.async_auftrag({"wissen": "gibt_es_nicht", "text": "?", "wann": "lauf"})
+        for a in r.liste:
+            a.update(faellig=UHR.jetzt.isoformat(), status="faellig")
+        offen = await r.async_offene({"max": 3})
+        dok, wis, thema = offen["auftraege"]
+        # Der Text des Dokuments kommt gleich mit – ohne IBAN, lange Texte gekürzt
+        assert dok["dokument"]["titel"] == "Beitragsrechnung Kfz" and dok["dokument"]["text_gekuerzt"]
+        assert "[IBAN]" in dok["dokument"]["text"] and dok["dokument"]["zeichen"] > 30000
+        assert wis["wissen"]["titel"] == "Tagesgeld" and "uebersicht" in wis
+        assert thema["thema"] == "Dokumente" and len(thema["dokumente"]) == 2 and starts == []
+
+        async def kaputt(_schluessel):
+            raise OSError("nicht erreichbar")
+
+        u.async_text_holen = kaputt
+        r.liste[0].update(status="faellig")
+        offen = await r.async_offene({})
+        assert "nicht erreichbar" in offen["auftraege"][0]["dokument"]["text_fehler"]
+
+    laufen(ablauf())
+
+
 def test_geplant_wird_zum_zeitpunkt_gestartet():
     async def ablauf():
         hass, u, r, starts = _aufbau()

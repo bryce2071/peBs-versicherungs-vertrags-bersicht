@@ -193,7 +193,9 @@
     },
     "auftrag_thema": {
       "options": {
-        "freistellung": "Exemption orders"
+        "freistellung": "Exemption orders",
+        "dokumente": "Documents",
+        "wissen": "Knowledge"
       }
     }
   },
@@ -528,7 +530,7 @@
     },
     "auftrag": {
       "name": "Ask Claude",
-      "description": "Question or task for Claude about a finding, a contract or in general – now, later or with the next scheduled run. Answered by the scheduled Claude task of peBs Assistent. Also: cancel, remove, mark as read, apply a suggestion, remember a task created from the answer.",
+      "description": "Question or task for Claude about a finding, a contract, a document, an entry in the Knowledge tab, a topic or in general – now, later or with the next scheduled run. Answered by the scheduled Claude task of peBs Assistent. Also: cancel, remove, mark as read, apply a suggestion, remember a task created from the answer.",
       "fields": {
         "aktion": {
           "name": "Action",
@@ -541,6 +543,14 @@
         "vertrag_id": {
           "name": "Contract",
           "description": "ID of the contract (if no finding is given). Neither: general question."
+        },
+        "dokument": {
+          "name": "Document",
+          "description": "Key of the document (e.g. paperless:123 or drive:/…) if no finding and no contract is given."
+        },
+        "wissen": {
+          "name": "Knowledge",
+          "description": "ID of an entry in the Knowledge tab (e.g. tagesgeld)."
         },
         "thema": {
           "name": "Topic",

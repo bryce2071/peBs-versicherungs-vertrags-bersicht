@@ -390,12 +390,22 @@ auftrag:
       example: v_1a2b3c4d5e
       selector:
         text:
+    dokument:
+      example: "paperless:123"
+      selector:
+        text:
+    wissen:
+      example: tagesgeld
+      selector:
+        text:
     thema:
       selector:
         select:
           translation_key: auftrag_thema
           options:
             - freistellung
+            - dokumente
+            - wissen
     text:
       example: "Werden beide Verträge noch abgebucht?"
       selector:

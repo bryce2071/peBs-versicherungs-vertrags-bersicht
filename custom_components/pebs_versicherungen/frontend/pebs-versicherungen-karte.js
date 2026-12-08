@@ -2,18 +2,19 @@
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-versicherungen-karte
  * Daten kommen über den Dienst pebs_versicherungen.daten (Antwort), Änderungen über die übrigen Dienste.
  * Diagramme: eigenes SVG, feste Farbreihenfolge je Kategorie (hell/dunkel), Tooltip, Tabellenansicht.
- * Rückfragen an Claude (je Befund, je Vertrag, allgemein) über den Dienst auftrag; beantwortet werden sie von der
- * geplanten Claude-Aufgabe des peBs Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und
- * als Aufgabe in peBs Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite). Dieselben Knöpfe hat
- * jede Einschätzung (Baustein „Weitergeben“): Befunde, Prüfpunkte und Möglichkeiten der Freistellungsaufträge,
- * Steuer-Aufgaben, Eckdaten eines Vertrags und die Krypto-Steuerlage.
+ * Rückfragen an Claude (je Befund, Vertrag, Dokument, Eintrag im Tab Wissen, zu Freistellungsaufträgen, Dokumenten,
+ * Wissen oder allgemein) über den Dienst auftrag; beantwortet werden sie von der geplanten Claude-Aufgabe des peBs
+ * Assistenten. Antworten lassen sich kopieren, teilen (Android: Auswahl der App) und als Aufgabe in peBs
+ * Familienaufgaben anlegen (deren Formular, vorausgefüllt über dieser Seite). Dieselben Knöpfe hat jede Einschätzung
+ * (Baustein „Weitergeben“): Befunde, Prüfpunkte und Möglichkeiten der Freistellungsaufträge, Steuer-Aufgaben, Eckdaten
+ * eines Vertrags, die Krypto-Steuerlage, jedes Dokument und jeder Eintrag im Tab Wissen.
  * Tab „Freistellungsaufträge“: Töpfe je Person (Ehepaar gemeinsam, Kinder eigen), je Bank Auftrag, Erträge und
  * einbehaltene Steuer aus den Buchungen, Prüfpunkte, Vorschlag, künftige Erträge, Alternativen und Wissen.
  * Verträge: aufgeklappt zuerst die versicherten Personen (Geburtsdatum, Alter, Tarife, Versicherungsnehmer), dann die
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.14.1";
+const VERSION = "1.15.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -100,7 +101,13 @@ const RF_PLATZHALTER = {
   vertrag: "z. B. „Bis wann kann ich kündigen, und was steht in der Police zur Selbstbeteiligung?“",
   allgemein: "z. B. „Welche Verträge laufen doppelt oder können weg – und bis wann müsste ich kündigen?“",
   thema: "z. B. „Bei welcher Bank wurde dieses Jahr Steuer einbehalten, und wie verteile ich die 2.000 € am besten?“",
+  "thema:dokumente": "z. B. „Welche Unterlagen fehlen noch, und auf welche Schreiben muss ich antworten?“",
+  "thema:wissen": "z. B. „Wie unterscheiden sich Tagesgeld und Geldmarktfonds bei der Einlagensicherung?“",
+  dokument: "z. B. „Was steht in diesem Schreiben, und muss ich etwas tun – bis wann?“",
+  wissen: "z. B. „Was bedeutet das für unsere Verträge und Konten?“",
 };
+// Themen für Rückfragen und der Tab, in dem sie stehen
+const RF_THEMEN = { freistellung: ["Freistellungsaufträge", "freistellung"], dokumente: ["Dokumente", "dokumente"], wissen: ["Wissen", "wissen"] };
 // Freistellungsaufträge: Ampel und Prüfpunkte
 const FSA_STATUS = {
   handeln: { text: "Handlungsbedarf", icon: "mdi:alert-circle", farbe: "#dc3c3d" },
@@ -985,6 +992,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._tarifTexte = {};
     this._tarifAuf = new Set();
     this._zielBefund = null;
+    this._zielEintrag = null;
   }
 
   static getStubConfig() { return {}; }
@@ -1224,8 +1232,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Verträge entstehen von selbst aus den Dokumenten in Paperless-ngx und Synology Drive – Policen, Nachträge, Beitragsrechnungen, Übersichten wie „My AXA“ –, dazu Krypto aus der Coinbase-Integration und den Kaufbestätigungen per Mail. Gleiche Vertragsnummer heißt gleicher Vertrag; eigene Angaben gehen immer vor.",
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
-      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
-      "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
+      "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+      "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage, jedem Dokument (Titel, Datum, Verträge, Link) und jedem Eintrag unter „Wissen“ (Text mit Quelle) – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
       "<b>Versicherte Personen:</b> Aufgeklappt steht über den Tarifen, wer versichert ist – mit Geburtsdatum und Alter, den eigenen Tarifen (bei Kranken- und Pflegezusatz aus dem Nachtrag der jeweiligen Person) und wer Versicherungsnehmer ist, dazu das Dokument mit Datum. Erkannt wird „Versicherte Person: …“ in Police, Nachtrag oder Beitragsrechnung; Personen aus Home Assistant werden über den Vornamen verknüpft (mit ihrem Bild). Stimmt etwas nicht, unter „Angaben korrigieren“ die Personen ändern.",
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
       "<b>Springen:</b> In der Übersicht einen der wichtigsten offenen Befunde antippen – die Karte öffnet die Prüfung und zeigt ihn ganz oben unter der Kopfleiste.",
@@ -1258,7 +1266,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
-        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund. Neue Antworten zählt der Tab.",
+        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
         "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
@@ -1300,9 +1308,14 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Jedes gelesene Dokument mit Zeichen: grüner Haken = zugeordnet, nichts offen; rotes Ausrufezeichen = Entscheidung nötig, mit Grund. Offene stehen oben, ihre Zahl rot am Tab.",
         "Von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint, sobald du die Auswahl änderst. Übersichten lassen sich nur ignorieren.",
         "Dateien aus Synology Drive öffnen sich per Klick auf den Namen über Home Assistant.",
+        "<b>Frage an Claude</b> unter einem Dokument: Claude bekommt den Text des Dokuments und die zugeordneten Verträge (bei einer Übersicht nur kurz) und antwortet beim Dokument – z. B. was drinsteht, ob etwas zu tun ist und bis wann. Oben „Frage an Claude zu den Dokumenten“ für alle zusammen (Titel, Datum, Art, Zuordnung). Alle Rückfragen stehen auch in der Prüfung.",
+        "<b>Kopieren</b> und <b>Teilen</b> (weiterleiten an eine App, z. B. WhatsApp oder E-Mail) geben Titel, Datum, Art, Versicherer, Verträge und den Link zu Paperless bzw. den Ordner in Synology Drive weiter – die Datei selbst nicht: dafür das Dokument öffnen und dort teilen. <b>Als Aufgabe</b> legt in peBs Familienaufgaben eine Aufgabe „Dokument: …“ mit diesen Angaben an.",
+        "Antworten von Claude zu einem Dokument haben dieselben Knöpfe – Kopieren, Teilen, Als Aufgabe (siehe Tab Prüfung).",
       ],
       wissen: [
         "Alle Richtwerte, Steuerwerte und Erklärungen, auf die sich Prüfung und Steuern stützen – mit Quelle und Stand.",
+        "<b>Frage an Claude</b> unter einer Anlageform: Claude bekommt den Eintrag mit Quelle und die Übersicht eurer Verträge; oben „Frage an Claude zum Wissen“ für alles zusammen. Die Antwort ist sachlich mit Quellen – keine Anlageberatung – und steht beim Eintrag bzw. oben, außerdem in der Prüfung.",
+        "<b>Kopieren</b>, <b>Teilen</b> (weiterleiten an eine App) und <b>Als Aufgabe</b> gibt es für jeden Eintrag (Text, Risiko, Verfügbarkeit, Quelle und Stand) und für jede Antwort von Claude.",
       ],
     };
     return texte[tab] ? this._hilfe(`tab:${tab}`, titel, texte[tab]) : "";
@@ -1428,6 +1441,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       if (a === "antwort-teilen") return this._antwortTeilen(el, x);
       return this._alsAufgabe(el, x);
     }
+    if (a === "zu-eintrag") return this._zuEintrag(el.dataset.art, el.dataset.id);
     if (a === "aufgabe-oeffnen") {
       ev?.preventDefault();
       navigieren(this._faLink(el.dataset.id));
@@ -1456,6 +1470,21 @@ class PebsVersicherungenKarte extends HTMLElement {
     for (let p = ziel.parentElement; p; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
     this._scrollZu(ziel);
     setTimeout(() => this.shadowRoot.querySelectorAll(".befund.ziel").forEach((x) => x.classList.remove("ziel")), 2700);
+  }
+
+  /* Dokument oder Wissen-Eintrag (aus den Rückfragen in der Prüfung): Tab öffnen, bündig oben, kurz hervorgehoben */
+  _zuEintrag(art, id) {
+    this._tab = art === "dokument" ? "dokumente" : "wissen";
+    this._zielEintrag = { key: `${art}:${id}`, bis: Date.now() + 2600 };
+    this._render();
+    const ziel = [...this.shadowRoot.querySelectorAll("[data-eintrag]")].find((x) => x.dataset.eintrag === `${art}:${id}`);
+    if (!ziel) return;
+    this._scrollZu(ziel);
+    setTimeout(() => this.shadowRoot.querySelectorAll("[data-eintrag].ziel").forEach((x) => x.classList.remove("ziel")), 2700);
+  }
+
+  _zielKlasse(art, id) {
+    return this._zielEintrag?.key === `${art}:${id}` && Date.now() < this._zielEintrag.bis ? " ziel" : "";
   }
 
   _scrollZu(el) {
@@ -1492,7 +1521,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     }
   }
 
-  _bezugKey(bezug) { return ["befund", "vertrag", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
+  _bezugKey(bezug) { return ["befund", "vertrag", "dokument", "wissen", "thema"].includes(bezug.art) ? `${bezug.art}:${bezug.id}` : "allgemein"; }
 
   _auftraege() { return (this._d?.rueckfragen || {}).auftraege || []; }
 
@@ -1515,6 +1544,8 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (bezug.art === "befund") daten.befund_id = bezug.id;
     if (bezug.art === "vertrag") daten.vertrag_id = bezug.id;
     if (bezug.art === "thema") daten.thema = bezug.id;
+    if (bezug.art === "dokument") daten.dokument = bezug.id;
+    if (bezug.art === "wissen") daten.wissen = bezug.id;
     el.disabled = true;
     const r = await this._dienstAntwort("auftrag", daten);
     el.disabled = false;
@@ -1549,7 +1580,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const opt = this._wannOptionen();
     const wahl = opt.some(([w]) => w === entwurf.wann) ? entwurf.wann : "sofort";
     return `<details class="rueckfrage" data-frage-auf="${esc(k)}" ${this._frageAuf.has(k) ? "open" : ""}><summary><ha-icon icon="mdi:chat-question-outline"></ha-icon> ${esc(label)}</summary>
-      <div class="frage-form"><textarea data-frage="${esc(k)}" rows="2" placeholder="${esc(RF_PLATZHALTER[bezug.art] || RF_PLATZHALTER.allgemein)}">${esc(entwurf.text || "")}</textarea>
+      <div class="frage-form"><textarea data-frage="${esc(k)}" rows="2" placeholder="${esc(RF_PLATZHALTER[`${bezug.art}:${bezug.id}`] || RF_PLATZHALTER[bezug.art] || RF_PLATZHALTER.allgemein)}">${esc(entwurf.text || "")}</textarea>
       <div class="frage-zeile"><select data-wann="${esc(k)}">${opt.map(([w, n]) => `<option value="${w}" ${w === wahl ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <button class="knopf" data-aktion="fragen" data-art="${esc(bezug.art)}" data-id="${esc(bezug.id || "")}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button></div></div></details>`;
   }
@@ -1561,7 +1592,16 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   _bezugText(bezug) {
     if (!bezug || bezug.art === "allgemein") return "Allgemeine Frage";
-    if (bezug.art === "thema") return `Zu <a data-tab="freistellung">${esc(bezug.titel || "Freistellungsaufträge")}</a>`;
+    if (bezug.art === "thema") {
+      const [name, tab] = RF_THEMEN[bezug.id] || [bezug.id, "pruefung"];
+      return `Zu <a data-tab="${tab}">${esc(bezug.titel || name)}</a>`;
+    }
+    if (bezug.art === "dokument" || bezug.art === "wissen") {
+      const e = this._eintrag(bezug.art, bezug.id);
+      const was = bezug.art === "dokument" ? "Zum Dokument" : "Zu";
+      if (!e) return `${was} „${esc(bezug.titel || bezug.id)}“ (${bezug.art === "dokument" ? "nicht mehr in der Liste" : "nicht mehr im Tab Wissen"})`;
+      return `${was} <a data-aktion="zu-eintrag" data-art="${bezug.art}" data-id="${esc(bezug.id)}">${esc(e.titel)}</a>${bezug.art === "wissen" ? " (Wissen)" : ""}`;
+    }
     if (bezug.art === "vertrag") {
       const da = (this._d.vertraege || []).some((v) => v.id === bezug.id);
       return da ? `Zum Vertrag <a data-aktion="zu-vertrag" data-id="${esc(bezug.id)}">${esc(this._vertragName(bezug.id))}</a>` : `Zum Vertrag „${esc(bezug.titel || bezug.id)}“ (nicht mehr in der Übersicht)`;
@@ -1638,7 +1678,12 @@ class PebsVersicherungenKarte extends HTMLElement {
       const v = (this._d.vertraege || []).find((y) => y.id === bezug.id);
       return { art: "Vertrag", titel: v?.name || bezug.titel || "Vertrag", vertrag: v };
     }
-    if (bezug.art === "thema") return { art: "Thema", titel: bezug.titel || "Freistellungsaufträge" };
+    if (bezug.art === "dokument") {
+      const dk = this._eintrag("dokument", bezug.id);
+      return { art: "Dokument", titel: dk?.titel || bezug.titel || "Dokument", dokument: dk };
+    }
+    if (bezug.art === "wissen") return { art: "Wissen", titel: this._eintrag("wissen", bezug.id)?.titel || bezug.titel || "Wissen" };
+    if (bezug.art === "thema") return { art: "Thema", titel: bezug.titel || (RF_THEMEN[bezug.id] || [bezug.id])[0] };
     return { art: "", titel: "Allgemeine Frage" };
   }
 
@@ -1661,6 +1706,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       const vertraege = (w.befund.vertraege || []).map((id) => this._vertragName(id)).filter(Boolean);
       if (vertraege.length) z.push(`Vertrag: ${vertraege.join(", ")}`);
     }
+    if (notiz && w.dokument) z.push(...this._dokumentZeilen(w.dokument).slice(1));
     z.push("", `Frage${notiz && x.erstellt ? ` (${datumUhr(x.erstellt)})` : ""}:`, x.text || "");
     z.push("", `Antwort von Claude${x.beantwortet ? ` (${datumUhr(x.beantwortet)})` : ""}:`, x.antwort || "");
     if (notiz) for (const v of x.vorschlaege || []) z.push("", `Vorschlag${v.uebernommen ? " (übernommen)" : ""}: ${v.text}`);
@@ -1756,7 +1802,7 @@ class PebsVersicherungenKarte extends HTMLElement {
   _aufgabeVorlage(x) {
     const w = this._worum(x);
     const frage = String(x.text || "").split("\n")[0];
-    const titel = w.art === "Befund" ? w.titel : w.art === "Vertrag" ? `${w.titel}: ${frage}` : frage;
+    const titel = w.art === "Befund" ? w.titel : ["Vertrag", "Dokument", "Wissen"].includes(w.art) ? `${w.titel}: ${frage}` : frage;
     return { titel: kuerzen(titel, 120), notiz: this._antwortText(x, true), tags: ["Versicherungen"], quelle: HERKUNFT };
   }
 
@@ -1788,6 +1834,47 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (r?.id) await this._dienst("auftrag", { aktion: "aufgabe", auftrag: x.id, aufgabe_id: r.id, aufgabe_titel: r.titel || vorlage.titel });
   }
 
+  // ------------------------------------------------------------------ Dokument oder Wissen-Eintrag: fragen und weitergeben
+
+  _eintrag(art, id) {
+    if (art === "dokument") return (this._d?.dokumente || []).find((x) => x.schluessel === id) || null;
+    if (art === "wissen") return (this._d?.anlage_wissen || []).find((x) => x.id === id) || null;
+    return null;
+  }
+
+  // Unter jedem Dokument bzw. Wissen-Eintrag – wie bei den Befunden: Kopieren, Teilen, Als Aufgabe (Baustein
+  // „Weitergeben“), darunter die Antworten von Claude und „Frage an Claude“
+  _eintragAktionen(art, id) {
+    const e = this._eintrag(art, id);
+    if (!e) return "";
+    let wg;
+    if (art === "dokument") {
+      const titel = `Dokument: ${e.titel || id}`;
+      wg = PebsWeitergeben.knoepfe(this, { id: `dokument:${id}`, titel, aufgabe: titel, text: this._dokumentZeilen(e).slice(1).join("\n"), quelle: HERKUNFT, tags: ["Versicherungen"] });
+    } else {
+      const q = this._d?.quellen?.[e.q];
+      const text = [`Risiko: ${e.risiko} · verfügbar: ${e.verfuegbar}`, e.text,
+        [q ? `Quelle: ${q.name}${q.url ? ` – ${q.url}` : ""}` : "", this._d?.stand_wissen ? `Stand: ${this._d.stand_wissen}` : ""].filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
+      wg = PebsWeitergeben.knoepfe(this, { id: `wissen:${id}`, titel: e.titel, text, quelle: HERKUNFT, tags: ["Versicherungen"] });
+    }
+    const frage = this._frageDetails({ art, id }, "Frage an Claude");
+    return `${wg}${this._auftraegeHtml({ art, id })}${frage ? `<div class="knoepfe klein eintrag-knoepfe">${frage}</div>` : ""}`;
+  }
+
+  // Ein Dokument als Text: Titel, Datum, Art, Versicherer, Verträge, Ort (Paperless-Link bzw. Ordner in Synology Drive)
+  _dokumentZeilen(dk) {
+    const z = [`Dokument: ${dk.titel || dk.schluessel}`];
+    const info = [dk.datum ? datum(dk.datum) : "", ART_TEXT[dk.art] || dk.art || "", dk.versicherer || ""].filter(Boolean).join(" · ");
+    if (info) z.push(info);
+    const vertraege = (dk.vertraege || []).map((id) => this._vertragName(id)).filter(Boolean);
+    if (vertraege.length) z.push(`Vertrag: ${vertraege.join(", ")}`);
+    if (dk.ignoriert) z.push("(ignoriert)");
+    const ordner = this._ordner(dk.schluessel);
+    if (ordner) z.push(`Synology Drive: ${ordner} / ${String(dk.schluessel).split("/").pop()}`);
+    if (dk.url) z.push(`Paperless: ${dk.url}`);
+    return z;
+  }
+
   _rueckfrageStatus() {
     const rf = this._d.rueckfragen || {};
     const st = rf.assistent || {};
@@ -1812,7 +1899,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const zuBefunden = this._auftraege().filter((x) => x.bezug?.art === "befund" && befunde.has(x.bezug.id) && ["geplant", "faellig", "laeuft"].includes(x.status)).length;
     return `<div class="rf-kopf">
       <div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div>
-      <div class="klein">${this._rueckfrageStatus()} Zu einem Befund: unten beim Befund · zu einem Vertrag: im Vertrag unter „Verträge“.${zuBefunden ? ` ${zuBefunden} Rückfrage(n) zu Befunden in Arbeit.` : ""}</div>
+      <div class="klein">${this._rueckfrageStatus()} Zu einem Befund: unten beim Befund · zu einem Vertrag: im Vertrag unter „Verträge“ · zu einem Dokument: im Tab „Dokumente“ · zu Anlageformen: im Tab „Wissen“.${zuBefunden ? ` ${zuBefunden} Rückfrage(n) zu Befunden in Arbeit.` : ""}</div>
       ${neu.map((x) => this._auftragHtml(x, true)).join("")}
       ${alt.length ? `<details class="aeltere"><summary>Ältere Rückfragen (${alt.length})</summary>${alt.map((x) => this._auftragHtml(x, true)).join("")}</details>` : ""}
       <div class="knoepfe klein">${this._frageDetails({ art: "allgemein", id: "" }, "Allgemeine Frage an Claude")}</div></div>`;
@@ -2868,10 +2955,10 @@ class PebsVersicherungenKarte extends HTMLElement {
       // Eine Übersicht nennt viele Verträge – einem einzelnen zugeordnet, landeten alle darin; nur ignorieren
       const auswahl = dk.art === "uebersicht" ? vertraege.filter((v) => v.id === gewaehlt) : vertraege;
       const nurVerknuepft = dk.verknuepft && namen ? ` <span class="nur-verknuepft">(${dk.verknuepft === "titel" ? "über die Nummer im Namen, " : ""}keine Daten gelesen)</span>` : "";
-      return `<div class="dok ${st.art}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${this._dateiTitel(dk)}</b>
+      return `<div class="dok ${st.art}${this._zielKlasse("dokument", dk.schluessel)}" data-eintrag="dokument:${esc(dk.schluessel)}"><ha-icon class="dok-icon ${st.art}" icon="${ICON[st.art]}" title="${TITEL[st.art]}"></ha-icon><div class="dok-text"><b>${this._dateiTitel(dk)}</b>
         ${this._dateiPfad(dk)}
         <div class="klein">${datum(dk.datum)} · ${esc(dk.art || "")} · ${esc(dk.versicherer || "")} · ${esc(dk.quelle || "")}${namen ? ` · ${namen}${nurVerknuepft}` : ""}${dk.ignoriert ? " · ignoriert" : ""}</div>
-        ${st.art === "offen" ? `<div class="dok-grund">${esc(st.grund)}</div>` : ""}</div>
+        ${st.art === "offen" ? `<div class="dok-grund">${esc(st.grund)}</div>` : ""}${this._eintragAktionen("dokument", dk.schluessel)}</div>
         <div class="dok-zuordnen"><select data-dok="${esc(dk.schluessel)}" data-gespeichert="${esc(gewaehlt)}"><option value="">automatisch</option><option value="ignorieren" ${gewaehlt === "ignorieren" ? "selected" : ""}>ignorieren</option>${auswahl.map((v) => option(v, gewaehlt)).join("")}</select><button class="knopf" data-aktion="zuordnen" data-dok="${esc(dk.schluessel)}" hidden>übernehmen</button></div></div>`;
     }).join("");
     const anzahl = { offen: 0, ok: 0, ignoriert: 0 };
@@ -2883,17 +2970,19 @@ class PebsVersicherungenKarte extends HTMLElement {
     const quellen = Object.entries(q).map(([k, v]) => `<li><b>${esc({ paperless: "Paperless", drive: "Synology Drive", mail: "Mails", finanzguru: "Finanzguru-Export" }[k] || k)}</b>: ${esc(v.zustand)}${v.datei ? ` (${esc(v.datei)})` : ""}${v.buchungen !== undefined ? ` · ${v.buchungen} Buchungen aus ${v.konten} Konten, Stand ${datum(v.stand)}` : ""}${v.name ? ` (${esc(v.name)})` : ""}${v.treffer !== undefined ? ` · ${v.treffer} Treffer` : ""}${v.relevant !== undefined ? ` · ${v.relevant} relevant` : ""}${v.dateien !== undefined ? ` · ${v.dateien} Dateien` : ""}${v.neu_gelesen !== undefined ? ` · ${v.neu_gelesen} neu gelesen` : ""}${(v.ordner || []).length ? ` · Ordner: ${v.ordner.map(esc).join(", ")}${v.automatisch ? " (automatisch gefunden)" : ""}` : ""}${v.text ? ` – ${esc(v.text)}` : ""}</li>`).join("");
     const ko = d.konto || {};
     const konto = ko.auszuege ? `<li><b>${ko.finanzguru ? "Kontoauszüge und Finanzguru-Export" : "Kontoauszüge"}</b>: ${ko.auszuege} (${datum(ko.von)} bis ${datum(ko.bis)}) · ${ko.zugeordnet || 0} von ${ko.abbuchungen || 0} Abbuchungen zu Versicherungen einem Vertrag zugeordnet${(ko.zeitraeume || []).length > 1 ? ` · Lücken zwischen ${ko.zeitraeume.length} Zeiträumen` : ""}</li>` : "";
-    return `${zusammenfassung}<div class="dokumente">${zeilen}</div><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.</div><ul class="klein">${quellen}${konto}</ul>`;
+    const rf = d.rueckfragen ? `<div class="rf-kopf"><div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div><div class="klein">Zu einem Dokument: unter dem Dokument („Frage an Claude“) – Claude liest es dafür. Zu allen Dokumenten zusammen, z. B. was fehlt: hier.</div>${this._auftraegeHtml({ art: "thema", id: "dokumente" })}<div class="knoepfe klein">${this._frageDetails({ art: "thema", id: "dokumente" }, "Frage an Claude zu den Dokumenten")}</div></div>` : "";
+    return `${zusammenfassung}${rf}<div class="dokumente">${zeilen}</div><div class="hinweis">Nur Dokumente zu Versicherungen, Vorsorge und Sparen werden ausgewertet und automatisch zugeordnet. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.</div><ul class="klein">${quellen}${konto}</ul>`;
   }
 
   // ------------------------------------------------------------------ Tab: Wissen
 
   _tab_wissen() {
     const d = this._d;
-    const karten = (d.anlage_wissen || []).map((w) => `<div class="wissen"><b>${esc(w.titel)}</b><div class="klein">Risiko: ${esc(w.risiko)} · verfügbar: ${esc(w.verfuegbar)}</div><p>${esc(w.text)}</p>${this._quellen([d.quellen?.[w.q]].filter(Boolean))}</div>`).join("");
+    const karten = (d.anlage_wissen || []).map((w) => `<div class="wissen${w.id ? this._zielKlasse("wissen", w.id) : ""}"${w.id ? ` data-eintrag="wissen:${esc(w.id)}"` : ""}><b>${esc(w.titel)}</b><div class="klein">Risiko: ${esc(w.risiko)} · verfügbar: ${esc(w.verfuegbar)}</div><p>${esc(w.text)}</p>${this._quellen([d.quellen?.[w.q]].filter(Boolean))}${w.id ? this._eintragAktionen("wissen", w.id) : ""}</div>`).join("");
+    const rf = d.rueckfragen ? `<div class="rf-kopf"><div class="rf-titel"><ha-icon icon="mdi:robot-outline"></ha-icon><b>Rückfragen an Claude</b></div><div class="klein">Zu einer Anlageform: unter dem Eintrag („Frage an Claude“). Allgemein zu Geldanlage und Vorsorge: hier – Claude bekommt dazu die Übersicht eurer Verträge. Sachliche Auskunft mit Quellen, keine Anlageberatung.</div>${this._auftraegeHtml({ art: "thema", id: "wissen" })}<div class="knoepfe klein">${this._frageDetails({ art: "thema", id: "wissen" }, "Frage an Claude zum Wissen")}</div></div>` : "";
     const quellen = Object.values(d.quellen || {}).filter(Boolean).map((q) => `<li>${q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.name)}</a>` : esc(q.name)}</li>`).join("");
     return `<div class="hinweis">Sachliche Einordnung von Anlageformen – keine Empfehlung, welche Anlage zu euch passt. Das hängt von Zielen, Zeitraum und Risikobereitschaft ab; dafür ist eine unabhängige Beratung (z. B. Verbraucherzentrale, Honorarberater) der richtige Weg.</div>
-      <div class="wissen-liste">${karten}</div><h3>Alle Quellen (Stand ${esc(d.stand_wissen || "")})</h3><ul class="klein">${quellen}</ul>`;
+      ${rf}<div class="wissen-liste">${karten}</div><h3>Alle Quellen (Stand ${esc(d.stand_wissen || "")})</h3><ul class="klein">${quellen}</ul>`;
   }
 
   // ------------------------------------------------------------------ Drucken
@@ -2967,7 +3056,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; transition: box-shadow .4s; }
       .befund.sprung { cursor: pointer; } .befund.sprung:hover { background: var(--secondary-background-color, rgba(0,0,0,.04)); }
       .befund.kurz .pfeil { margin-left: auto; flex: none; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
-      .befund.ziel { box-shadow: 0 0 0 2px var(--akzent); }
+      .befund.ziel, .dok.ziel, .wissen.ziel { box-shadow: 0 0 0 2px var(--akzent); } .dok.ziel { border-radius: 10px; }
+      .eintrag-knoepfe { margin-top: 4px; } .wissen .auftraege, .dok .auftraege { margin-top: 6px; }
       .v-tarife { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
       .v-tarife ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
       .vp-liste { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }

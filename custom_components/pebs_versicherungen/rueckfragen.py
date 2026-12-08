@@ -1,7 +1,7 @@
 """Rückfragen an Claude (ohne Home Assistant): Zeitpunkte, Prüfung der Antworten, Zusammenhang für die Claude-Aufgabe.
 
-Zu jedem Befund der Prüfung, zu einem Vertrag, zu einem Thema (Freistellungsaufträge) oder allgemein lässt sich eine
-Frage oder ein Auftrag an Claude stellen –
+Zu jedem Befund der Prüfung, zu einem Vertrag, zu einem Dokument, zu einem Eintrag im Tab „Wissen“, zu einem Thema
+(Freistellungsaufträge, Dokumente, Wissen) oder allgemein lässt sich eine Frage oder ein Auftrag an Claude stellen –
 sofort, in 1–48 Stunden, heute Mittag, heute Abend, morgen früh oder mit dem nächsten geplanten Lauf. Beantwortet
 werden sie von der geplanten Claude-Aufgabe des peBs Assistenten (``offene_auftraege`` → ``auftrag_speichern``). Eine
 Antwort kann Vorschläge enthalten (Befund beantworten, Vertragsangaben ändern, Dokument zuordnen), die man mit einem
@@ -30,8 +30,12 @@ FELD_TEXT = {"status": "Status", "ende": "Ende", "beitrag": "Beitrag je Zahlung"
 ANTWORT_TEXT = {"gewollt": "Ist so gewollt", "geaendert": "Habe ich geändert", "notiz": "Notiz"}
 STATUS_TEXT = {"aktiv": "aktiv", "beitragsfrei": "beitragsfrei", "gekuendigt": "gekündigt", "beendet": "beendet",
                "unklar": "unklar"}
-# Themen für Rückfragen ohne Befund oder Vertrag (eigener Tab in der Karte)
-THEMEN = {"freistellung": "Freistellungsaufträge"}
+# Themen für Rückfragen ohne Befund oder Vertrag (je ein Tab in der Karte)
+THEMEN = {"freistellung": "Freistellungsaufträge", "dokumente": "Dokumente", "wissen": "Wissen"}
+# Worauf sich eine Rückfrage beziehen kann (sonst: allgemein)
+BEZUG_ARTEN = ("befund", "vertrag", "dokument", "wissen", "thema")
+DOKUMENTE_IM_KONTEXT = 100  # Thema „Dokumente“: so viele Dokumente (die neuesten) kurz mitgeben
+VOLLE_VERTRAEGE = 3  # Frage zu einem Dokument: bis zu so vielen Verträgen alles, sonst kurz (z. B. Übersichten)
 # Befunde, deren Rückfragen die Auswertung der Freistellungsaufträge mitbekommen
 FSA_REGELN = ("fsa_", "steuer_fsa")
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
@@ -211,13 +215,20 @@ def starts_stunde(starts: Any, jetzt: dt.datetime) -> list[str]:
 
 # ---------------------------------------------------------------- Rückfragen: Bezug, Zustand, Aufräumen
 
-def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None) -> dict[str, str]:
-    """Worauf sich eine Rückfrage bezieht: Befund, Vertrag, Thema (z. B. Freistellungsaufträge) oder allgemein."""
+def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None, dokument: Any = None,
+              wissen_id: Any = None) -> dict[str, str]:
+    """Worauf sich eine Rückfrage bezieht: Befund, Vertrag, Dokument (Schlüssel wie „paperless:123“), Eintrag im Tab
+    „Wissen“, Thema (Freistellungsaufträge, Dokumente, Wissen) oder allgemein."""
     b, v, t = text(befund_id, 200), text(vertrag_id, 120), text(thema, 40)
+    d, w = text(dokument, 400), text(wissen_id, 60)
     if b:
         return {"art": "befund", "id": b}
     if v:
         return {"art": "vertrag", "id": v}
+    if d:
+        return {"art": "dokument", "id": d}
+    if w:
+        return {"art": "wissen", "id": w}
     if t in THEMEN:
         return {"art": "thema", "id": t}
     return {"art": "allgemein", "id": ""}
@@ -225,7 +236,7 @@ def bezug_aus(befund_id: Any, vertrag_id: Any, thema: Any = None) -> dict[str, s
 
 def bezug_schluessel(bezug: dict[str, Any] | None) -> str:
     bezug = bezug or {}
-    if bezug.get("art") not in ("befund", "vertrag", "thema"):
+    if bezug.get("art") not in BEZUG_ARTEN:
         return "allgemein"
     return f"{bezug['art']}:{bezug.get('id') or ''}"
 
@@ -624,6 +635,34 @@ def uebersicht_kontext(ergebnis: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def dokument_finden(ergebnis: dict[str, Any], schluessel: Any) -> dict[str, Any] | None:
+    return next((d for d in ergebnis.get("dokumente") or [] if d.get("schluessel") == schluessel), None)
+
+
+def dokument_kontext(d: dict[str, Any], ergebnis: dict[str, Any]) -> dict[str, Any]:
+    """Ein Dokument kurz: Schlüssel (für dokument_lesen), Titel, Datum, Art, Versicherer, Quelle, Verträge."""
+    namen = {v["id"]: v.get("name") for v in ergebnis.get("vertraege") or []}
+    k = {f: d[f] for f in ("schluessel", "titel", "datum", "art", "versicherer", "quelle") if not _leer(d.get(f))}
+    if d.get("vertraege"):
+        k["vertraege"] = [namen.get(x) or x for x in d["vertraege"]]
+    if d.get("ignoriert"):
+        k["ignoriert"] = True
+    return k
+
+
+def wissen_eintrag(ergebnis: dict[str, Any], kennung: Any) -> dict[str, Any] | None:
+    return next((w for w in ergebnis.get("anlage_wissen") or [] if w.get("id") == kennung), None)
+
+
+def wissen_kontext(w: dict[str, Any], ergebnis: dict[str, Any]) -> dict[str, Any]:
+    """Ein Eintrag aus dem Tab „Wissen“ mit seiner Quelle."""
+    k = {f: w[f] for f in ("id", "titel", "risiko", "verfuegbar", "text") if not _leer(w.get(f))}
+    q = (ergebnis.get("quellen") or {}).get(w.get("q")) if w.get("q") else None
+    if q:
+        k["quellen"] = [{f: q[f] for f in ("name", "url") if not _leer(q.get(f))}]
+    return k
+
+
 def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
     """Titel zur Anzeige (Befund- bzw. Vertragsname); bleibt gespeichert, falls der Befund später wegfällt."""
     if bezug.get("art") == "befund":
@@ -633,6 +672,10 @@ def bezug_titel(bezug: dict[str, Any], ergebnis: dict[str, Any]) -> str:
     if bezug.get("art") == "vertrag":
         v = next((v for v in ergebnis.get("vertraege") or [] if v["id"] == bezug.get("id")), None)
         return text((v or {}).get("name"), 160)
+    if bezug.get("art") == "dokument":
+        return text((dokument_finden(ergebnis, bezug.get("id")) or {}).get("titel"), 160)
+    if bezug.get("art") == "wissen":
+        return text((wissen_eintrag(ergebnis, bezug.get("id")) or {}).get("titel"), 160)
     if bezug.get("art") == "thema":
         return THEMEN.get(str(bezug.get("id") or ""), "")
     return "Allgemeine Frage"
@@ -662,6 +705,28 @@ def frage_kontext(a: dict[str, Any], ergebnis: dict[str, Any], auftraege: list[d
             k["freistellung"] = freistellung.kontext(ergebnis.get("freistellung"))
             k["befunde_zum_thema"] = [befund_kontext(b) for b in befunde.values()
                                       if str(b.get("regel") or "").startswith(FSA_REGELN)]
+        elif bezug.get("id") == "dokumente":
+            doks = ergebnis.get("dokumente") or []
+            k["dokumente"] = [dokument_kontext(d, ergebnis) for d in doks[:DOKUMENTE_IM_KONTEXT]]
+            k["dokumente_anzahl"] = len(doks)
+        elif bezug.get("id") == "wissen":
+            k["wissen"] = [wissen_kontext(w, ergebnis) for w in ergebnis.get("anlage_wissen") or []]
+            k["uebersicht"] = uebersicht_kontext(ergebnis)
+    elif bezug.get("art") == "dokument":
+        d = dokument_finden(ergebnis, bezug.get("id") or "")
+        if d is not None:
+            k["dokument"] = dokument_kontext(d, ergebnis)
+            vids = list(d.get("vertraege") or [])
+        else:
+            k["dokument"] = {"schluessel": bezug.get("id") or ""}
+            k["hinweis"] = "Dieses Dokument steht nicht mehr in der Liste (gelöscht, umbenannt oder verschoben)."
+    elif bezug.get("art") == "wissen":
+        w = wissen_eintrag(ergebnis, bezug.get("id") or "")
+        if w is not None:
+            k["wissen"] = wissen_kontext(w, ergebnis)
+        else:
+            k["hinweis"] = "Diesen Eintrag gibt es im Tab „Wissen“ nicht mehr."
+        k["uebersicht"] = uebersicht_kontext(ergebnis)  # was der Eintrag für den Haushalt bedeutet
     elif bezug.get("art") == "vertrag":
         vids = [bezug.get("id") or ""]
         if vids[0] not in vertraege:
@@ -670,7 +735,11 @@ def frage_kontext(a: dict[str, Any], ergebnis: dict[str, Any], auftraege: list[d
                                     if vids[0] in (b.get("vertraege") or [])]
     else:
         k["uebersicht"] = uebersicht_kontext(ergebnis)
-    k["vertraege"] = [vertrag_kontext(vertraege[v]) for v in vids if v in vertraege]
+    if bezug.get("art") == "dokument" and len(vids) > VOLLE_VERTRAEGE:  # z. B. Übersicht des Versicherers
+        k["vertraege"] = [vertrag_kurz(vertraege[v]) for v in vids if v in vertraege]
+        vids = []
+    else:
+        k["vertraege"] = [vertrag_kontext(vertraege[v]) for v in vids if v in vertraege]
     verwandt = {x for v in k["vertraege"] for x in (v.get("vorgaenger"), v.get("nachfolger"), v.get("vermutlich_zu"))
                 if x and x in vertraege and x not in vids}
     if verwandt:
