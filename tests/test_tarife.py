@@ -254,6 +254,51 @@ def test_tabelle_der_leistungsuebersicht():
                                    "Das Pflegegeld wird zu 100% ausgezahlt."]
 
 
+def test_tabelle_mit_aufzaehlungen_und_umbruechen():
+    """Weitere Fälle der zweispaltigen Leistungsübersicht (erfundene Zeilen)."""
+    zeilen = ["Was ist versichert?",
+              "Haustiere wie Hunde, Katzen etc. versichert",  # „etc.“ am Ende ist kein Satzende
+              "Wertgegenstände gesamt versichert bis 20.000 EUR",
+              "davon außerhalb eines Tresors",
+              "- Münzen etc. bis 1.000 EUR",
+              "- Schmuck etc. bis 20.000 EUR",
+              "Gutachterkosten bei Schäden über 40.000 EUR versichert",
+              "versichert bis 120 EUR am Tag,", "Pensionskosten für Haustiere", "max. 100 Tage",
+              # ein Wert mitten in der Aufzählung gilt für die ganze Aufzählung
+              "Diebstahl aus dem Garten von", "- Wäsche", "- Gartengeräten (auch Grills)",
+              "versichert bis 1.000 EUR", "- Kinderwagen", "- Gehhilfen",
+              # unvollständiger Wert vor der Zeile gehört nicht zum Punkt davor
+              "versichert innerhalb von Ge-", "Wasseraustritt aus Dachrinnen", "bäuden",
+              "Baustein Reise", "Was ist versichert?",
+              "unbefristet,", "Sachen auf Reisen (weltweit)", "versichert bis 20.000 EUR",
+              # „…versicherung“ zwischen zwei Werten ist eine Zeile, keine Überschrift
+              "versichert bis 20.000 EUR,", "Wertgegenstände im Rahmen der Reiseversicherung",
+              "davon Münzen bis 1.500 EUR",
+              # Wert schon in der ersten Zeile, Bezeichnung geht weiter; „25 km/h“ ist kein Wert
+              "Schäden an aufgegebenen Fahrrädern, Fahr- versichert", "radanhängern oder Pedelecs bis 25 km/h"]
+    b = tarife.bloecke(zeilen, tabelle=True)
+    assert b == [
+        {"t": "h", "x": "Was ist versichert?"},
+        {"t": "ja", "x": "Haustiere wie Hunde, Katzen etc."},
+        {"t": "wert", "x": "Wertgegenstände gesamt", "w": "bis 20.000 EUR"},
+        {"t": "p", "x": "davon außerhalb eines Tresors"},
+        {"t": "li", "x": "Münzen etc. bis 1.000 EUR"}, {"t": "li", "x": "Schmuck etc. bis 20.000 EUR"},
+        {"t": "ja", "x": "Gutachterkosten bei Schäden über 40.000 EUR"},
+        {"t": "wert", "x": "Pensionskosten für Haustiere", "w": "bis 120 EUR am Tag, max. 100 Tage"},
+        {"t": "wert", "x": "Diebstahl aus dem Garten von", "w": "bis 1.000 EUR"},
+        {"t": "li", "x": "Wäsche"}, {"t": "li", "x": "Gartengeräten (auch Grills)"},
+        {"t": "li", "x": "Kinderwagen"}, {"t": "li", "x": "Gehhilfen"},
+        {"t": "wert", "x": "Wasseraustritt aus Dachrinnen", "w": "innerhalb von Gebäuden"},
+        {"t": "h", "x": "Baustein Reise"}, {"t": "h", "x": "Was ist versichert?"},
+        {"t": "wert", "x": "Sachen auf Reisen (weltweit)", "w": "unbefristet, bis 20.000 EUR"},
+        {"t": "wert", "x": "Wertgegenstände im Rahmen der Reiseversicherung",
+         "w": "bis 20.000 EUR, davon Münzen bis 1.500 EUR"},
+        {"t": "ja", "x": "Schäden an aufgegebenen Fahrrädern, Fahrradanhängern oder Pedelecs bis 25 km/h"}]
+    # Spartenüberschrift ja, Satz mit „…versicherung“ am Ende nicht
+    assert tarife._ist_kopf("Haus- und Grundbesitzer-Haftpflichtversicherung")
+    assert not tarife._ist_kopf("Sie haben eine Hausratversicherung")
+
+
 def test_beitragsrechnung_mit_weiteren_angaben():
     text = """Beitragsrechnung
 Wohngebäudeversicherung
