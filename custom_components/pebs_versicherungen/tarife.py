@@ -541,14 +541,18 @@ _UEBERSCHRIFTEN = re.compile(
     r"bemerkungen|sondereinstufung|versicherte gefahren:?|kurzerl\S{0,3}uterung.*|[A-H](?:\.\d{1,2})+\s+\S.*)$",
     re.IGNORECASE)
 _LUE_ENDE = re.compile(r"^(?:verletzung von anzeigepflichten|allgemeine hinweise|widerrufsbelehrung|"
-                       r"informationen? (?:zum|zur|über)|datenschutz|au(?:ß|ss)ergerichtliche|freundlich gr[üu](?:ß|ss)t|"
+                       r"informationen? (?:zum|zur|über) (?:datenschutz|ihre|den versicherer|das)|"
+                       r"datenschutz(?:hinweise|information(?:en)?)?$|au(?:ß|ss)ergerichtliche|freundlich gr[üu](?:ß|ss)t|"
                        r"unterschriften|mitteilung nach|wichtige hinweise|anwendbares recht|angabe des rechts|"
                        r"vertragsinformation)", re.IGNORECASE)
+# Überschrift einer beigefügten Leistungsübersicht („Leistungsübersicht Hausratversicherung“), nicht der Verweis darauf
+_LUE_KOPF = re.compile(r"^leistungs[üu]bersicht\b(?!.*(?:entnehmen|beigef[üu]gt))(.{0,60})$", re.IGNORECASE)
 _WERT_ENDE = re.compile(r"(?:eur|euro|€|%|versichert|monate?|tage?|jahre?)\.?$", re.IGNORECASE)
 _WERT_ZEILE = re.compile(
-    r"^(?:(?:nicht\s+)?versichert|(?:bis(?: zu)?|max\.?|maximal|ab dem|mind\.?|mindestens)\s+\S.{0,35}|"
-    r"\d[\d.,]*\s*(?:eur|euro|€|%|monate?|tage?|jahre?|stunden|qm)\b.{0,25}|inklusive|unbegrenzt)$", re.IGNORECASE)
-_ZEILE_MIT_WERT = re.compile(r"^(.{4,}?)\s+((?:bis(?: zu)?|max\.?|maximal|ab dem)\s+.{1,40}|"
+    r"^(?:(?:nicht\s+)?versichert|(?:versichert\s+)?(?:bis(?: zu)?|max\.?|maximal|ab dem|mind\.?|mindestens)\s+\S.{0,35}|"
+    r"(?:versichert\s+)?\d[\d.,]*\s*(?:eur|euro|€|%|monate?|tage?|jahre?|stunden|qm)\b.{0,25}|inklusive|unbegrenzt|"
+    r"unbefristet,?|davon \S.{1,30}|bei sch[äa]den (?:über|ab) .{1,25})$", re.IGNORECASE)
+_ZEILE_MIT_WERT = re.compile(r"^(.{4,}?)\s+(?:versichert\s+)?((?:bis(?: zu)?|max\.?|maximal|ab dem)\s+.{1,45}|"
                              r"\d[\d.,]*\s*(?:EUR|Euro|€|%|Monate?|Tage?|Jahre?|Stunden)\b.{0,30})$")
 _BINDEWORT = re.compile(r"(?:\b(?:des|der|dem|den|die|das|von|vom|an|am|auf|für|und|oder|mit|zu|zur|zum|im|in|bei|"
                         r"nach|über|unter|vor|aus|sowie|bzw\.?|inkl\.?|einschließlich|durch|gegen|ohne|als)|[/(])$",
@@ -640,7 +644,7 @@ def bloecke(zeilen_: list[str], tabelle: bool = False) -> list[dict[str, str]]:
             continue
         w = _ZEILE_MIT_WERT.match(s) if tabelle and not fortsetzung and not puffer else None
         if w and not re.search(r"[.:;]$", w.group(1)):
-            aus.append({"t": "wert", "x": w.group(1), "w": w.group(2)})
+            aus.append({"t": "wert", "x": re.sub(r"^[-•·]\s+", "– ", w.group(1)), "w": w.group(2)})
             continue
         punkt = re.match(r"^[-•·]\s+", s)
         if punkt:
@@ -685,35 +689,38 @@ def _abschnitt_fuer(text: str, nummer: str | None) -> str:
 
 
 def _leistungsuebersicht(z: list[str], tarife: list[dict[str, Any]], ab: int) -> dict[str, tuple[int, int]]:
-    """Beigefügte Leistungsübersicht je Tarif: Blöcke „Name / Was ist versichert?“ nach den Sparten-Abschnitten,
-    Bausteine gehören zum Tarif davor."""
+    """Beigefügte Leistungsübersicht je Tarif: beginnt mit der Überschrift „Leistungsübersicht Hausratversicherung“
+    bzw. mit dem Kopf „Hausrat BOXflex / Was ist versichert?“; Bausteine und Zwischenköpfe gehören dazu, bis die
+    Übersicht des nächsten Tarifs beginnt."""
     eigene: dict[str, str] = {}
     for t in tarife:
         for n in [t.get("name"), t.get("kopf")] + [m[0] for m in t.get("merkmale") or []
                                                     if not str(m[0]).startswith("Baustein")]:
             if n:
                 eigene.setdefault(_norm(n), t["schluessel"])
+    je_sparte = {t["sparte"]: t["schluessel"] for t in tarife if t.get("sparte")}
     ende_gesamt = next((k for k in range(ab, len(z)) if _LUE_ENDE.match(z[k]) and len(z[k]) <= 70), len(z))
-    koepfe = [(i, eigene.get(_norm(z[i]))) for i in range(ab, min(ende_gesamt, len(z) - 1)) if _WAS.match(z[i + 1])
-              and not _BAUSTEIN.match(z[i])]
+    grenzen: list[tuple[int, str | None]] = []
+    for i in range(ab, min(ende_gesamt, len(z))):
+        m = _LUE_KOPF.match(z[i])
+        if m:
+            sp = _sparte(m.group(1)) if m.group(1).strip() else None
+            grenzen.append((i, je_sparte.get(sp) if sp else None))
+        elif i + 1 < len(z) and _WAS.match(z[i + 1]) and not _BAUSTEIN.match(z[i]) and _norm(z[i]) in eigene:
+            grenzen.append((i, eigene[_norm(z[i])]))
     gruppen: dict[str, tuple[int, int]] = {}
-    vorher: tuple[str | None, int, int] | None = None  # (Tarif, Anfang, Kopfzeile)
-    for i, besitzer in koepfe:
-        # Einleitung davor („Leistungsübersicht …“, „… folgende Leistungen mitversichert …“) gehört dazu – aber nur,
-        # wenn sie sich als solche zu erkennen gibt (sonst wären es die letzten Zeilen des Tarifs davor)
-        grenze = vorher[2] + 1 if vorher else ab
-        k = i - 1
-        while k >= grenze and i - k <= 6 and not _WERT_ENDE.search(z[k]) and not _WAS.match(z[k]) \
-                and not re.search(r"entnehmen sie|beigef[üu]gten", z[k], re.IGNORECASE):
-            k -= 1
-        einleitung = z[k + 1:i]
-        anfang = k + 1 if any(re.search(r"leistungs[üu]bersicht|mitversichert", x, re.IGNORECASE)
-                              for x in einleitung) else i
-        if vorher and vorher[0] and vorher[0] not in gruppen:
-            gruppen[vorher[0]] = (vorher[1], anfang)
-        vorher = (besitzer, anfang, i)
-    if vorher and vorher[0] and vorher[0] not in gruppen:
-        gruppen[vorher[0]] = (vorher[1], ende_gesamt)
+    vorher: tuple[int, str | None] | None = None
+    for i, besitzer in grenzen:
+        if vorher and vorher[1] == besitzer:
+            continue  # Überschrift und Kopf desselben Tarifs
+        if vorher and vorher[1] is None and besitzer and i - vorher[0] <= 8:
+            vorher = (vorher[0], besitzer)  # Überschrift ohne Sparte gehört zum Kopf direkt danach
+            continue
+        if vorher and vorher[1] and vorher[1] not in gruppen:
+            gruppen[vorher[1]] = (vorher[0], i)
+        vorher = (i, besitzer)
+    if vorher and vorher[1] and vorher[1] not in gruppen:
+        gruppen[vorher[1]] = (vorher[0], ende_gesamt)
     return gruppen
 
 

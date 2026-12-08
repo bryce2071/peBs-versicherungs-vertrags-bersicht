@@ -392,3 +392,74 @@ def test_bedingungen_verknuepfen():
     assert t["kfz_kasko"]["bedingungen"]["dokument"] == "paperless:2"
     assert t["kfz_kasko"]["bedingungen"]["kapitel"] == "A.2"
     assert t["kfz_haftpflicht"]["beitrag"] == 250.0
+
+
+ZWEI_SPARTEN = """Wohngebäudeversicherung
+Wann beginnt Ihr Vertrag?
+Versicherungsbeginn 01.06.2024
+Was ist versichert?
+Versichert ist das beschriebene Gebäude.
+Welchen Versicherungsschutz haben Sie gewählt?
+Übersicht
+Wohngebäude KOMPAKTflex versichert
+Ihre Vertragsgrundlagen
+- Allgemeine Wohngebäudeversicherungsbedingungen (01.2024)
+Hausratversicherung
+Wann beginnt Ihr Vertrag?
+Versicherungsbeginn 01.06.2024
+Was ist versichert?
+Ihr Hausrat zum Neuwert.
+Welchen Versicherungsschutz haben Sie gewählt?
+Übersicht
+Hausrat KOMPAKTflex versichert
+Baustein Komfort versichert
+Ihre Vertragsgrundlagen
+- Allgemeine Hausratversicherungsbedingungen (01.2024)
+Leistungsübersicht Wohngebäudeversicherung
+In Ihrer Wohngebäudeversicherung sind folgende Leistungen mitversichert.
+Wohngebäude KOMPAKTflex
+Was ist versichert?
+Graffiti bis 2.000 EUR
+Die aufgeführten Leistungsbeschreibungen sind verkürzt dargestellt. Maßgebend sind die Bedingungen.
+Leistungsübersicht Hausratversicherung
+Die Entschädigung ist auf die vereinbarte Höchstentschädigung begrenzt.
+Hausrat KOMPAKTflex
+Welche Höchstentschädigung wurde vereinbart?
+Höchstentschädigung zum Neuwert 500.000 EUR
+Was ist versichert?
+Kleintiere versichert
+einfacher Diebstahl von Sachen (ohne Bargeld) versichert bis 400 EUR
+Stromausfall - Schäden an Lebensmitteln
+versichert bis 2.000 EUR
+in Kühlgeräten
+versichert bis 150 EUR am Tag,
+Hotelkosten
+max. 100 Tage
+Baustein Komfort
+Was ist versichert?
+Umzugskosten versichert bis 800 EUR
+Verletzung von Anzeigepflichten
+Unvollständige Angaben können den Versicherungsschutz gefährden.
+"""
+
+
+def test_leistungsuebersicht_je_ueberschrift():
+    """Jede Leistungsübersicht beginnt mit „Leistungsübersicht <Sparte>“ – auch wenn der Kopf danach keine Frage
+    „Was ist versichert?“ trägt; Werte stehen als „versichert bis …“ in der zweiten Spalte."""
+    tf = {t["schluessel"]: t for t in tarife.lesen(ZWEI_SPARTEN)}
+    wg = tarife.originaltext(ZWEI_SPARTEN, tf["wohngebaeude"])[1]["bloecke"]
+    assert wg[0] == {"t": "h", "x": "Leistungsübersicht Wohngebäudeversicherung"}
+    assert not any("Hausrat" in b["x"] for b in wg)
+    hr = tarife.originaltext(ZWEI_SPARTEN, tf["hausrat"])
+    assert [x["titel"] for x in hr] == ["Abschnitt im Dokument", "Leistungsübersicht"]
+    b = hr[1]["bloecke"]
+    assert b[0] == {"t": "h", "x": "Leistungsübersicht Hausratversicherung"}
+    for erwartet in ({"t": "wert", "x": "Höchstentschädigung zum Neuwert", "w": "500.000 EUR"},
+                     {"t": "ja", "x": "Kleintiere"},
+                     {"t": "wert", "x": "einfacher Diebstahl von Sachen (ohne Bargeld)", "w": "bis 400 EUR"},
+                     {"t": "wert", "x": "Stromausfall - Schäden an Lebensmitteln in Kühlgeräten", "w": "bis 2.000 EUR"},
+                     {"t": "wert", "x": "Hotelkosten", "w": "bis 150 EUR am Tag, max. 100 Tage"},
+                     {"t": "h", "x": "Baustein Komfort"},
+                     {"t": "wert", "x": "Umzugskosten", "w": "bis 800 EUR"}):
+        assert erwartet in b, erwartet
+    assert not any("Anzeigepflichten" in x["x"] for x in b)
