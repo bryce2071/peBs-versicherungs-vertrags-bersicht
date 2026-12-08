@@ -548,7 +548,7 @@ _LUE_ENDE = re.compile(r"^(?:verletzung von anzeigepflichten|allgemeine hinweise
 # Überschrift einer beigefügten Leistungsübersicht („Leistungsübersicht Hausratversicherung“), nicht der Verweis darauf
 _LUE_KOPF = re.compile(r"^leistungs[üu]bersicht\b(?!.*(?:entnehmen|beigef[üu]gt))(.{0,60})$", re.IGNORECASE)
 _WERT_ENDE = re.compile(r"(?:eur|euro|€|%|versichert|monate?|tage?|jahre?)\.?$", re.IGNORECASE)
-_EINHEIT = r"\d[\d.,]*(?:\s*(?:eur|euro|€|%|monate?n?|tage?n?|jahre?n?|stunden|wochen|qm|m²)|-fach)(?!\w)"
+_EINHEIT = r"\d[\d.,]*(?:\s*(?:eur|euro|€|%|monate?n?|tage?n?|jahre?n?|stunden|wochen|qm|m²|kg)|-fach)(?!\w)"
 _WERT_ZEILE = re.compile(
     r"^(?:(?:nicht\s+)?versichert|(?:versichert\s+)?(?:bis(?: zu)?|max\.?|maximal|ab dem|mind\.?|mindestens)\s+\S.{0,35}|"
     r"(?:versichert\s+)?" + _EINHEIT + r".{0,25}|versichert innerhalb .{1,30}|inklusive|unbegrenzt|"
@@ -559,15 +559,18 @@ _ZEILE_MIT_WERT = re.compile(
 _BINDEWORT = re.compile(r"(?:\b(?:des|der|dem|den|die|das|von|vom|an|am|auf|für|und|oder|mit|zu|zur|zum|im|in|bei|"
                         r"nach|über|unter|vor|aus|sowie|bzw\.?|inkl\.?|einschließlich|durch|gegen|ohne|als|"
                         r"ein|eine[mnrs]?|ihr|ihre[mnrs]?|sein|seine[mnrs]?|deren|dessen|jede[mnrs]?|alle[nr]?|wie|wenn|"
-                        r"sofern|soweit|dass|innerhalb|außerhalb|während|wegen|infolge|zwischen)|[/(])$",
+                        r"sofern|soweit|dass|ob|diese[mnrs]?|welche[mnrs]?|innerhalb|außerhalb|während|wegen|infolge|zwischen)|[/(])$",
                         re.IGNORECASE)
 _ZWISCHENKOPF = re.compile(r"^(?:wenn .{3,60}\.\.\..*|.{3,40} \.\.\. .{3,80}|sonstige (?:leistungen|einschl[üu]sse).*|"
-                           r"zus[äa]tzliche einschl[üu]sse|h[öo]here entsch[äa]digungsgrenzen|wartezeit|vorsorgeschutz|"
-                           r"versicherungssumme|geltungsbereich)$",
+                           r"zus[äa]tzliche einschl[üu]sse|h[öo]here entsch[äa]digungsgrenzen|wartezeit|vorsorgeschutz)$",
                            re.IGNORECASE)
 
 
 _TRENNER = "\x1f"  # trennt in aufbereiteten Tabellenzeilen die Bezeichnung vom Wert
+_KOPF_SCHWACH = re.compile(r"^(?:versicherungssumme|geltungsbereich)$", re.IGNORECASE)  # auch Rest einer Zeile möglich
+# Anfang einer Zeile, die nur Fortsetzung sein kann („und Chipkarten …“, „in der … entsteht“)
+_FORTSETZUNG = re.compile(r"(?:und|oder|sowie|bzw\.?|in|im|an|am|auf|aus|bei|mit|nach|von|vom|zu|zur|zum|der|die|das|"
+                          r"des|dem|den|für|gegen|ohne|durch|sofern|soweit|wenn|deren|dessen)\s")
 _KLEIN = re.compile(r"\s(?!und\b)[a-zäöüß]")  # kleingeschriebenes Wort (außer „und“) – kommt in Überschriften nicht vor
 _OFFEN = re.compile(r"[A-Za-zäöüß]-$")  # Wort geht in der nächsten Zeile weiter („Leitungs-“)
 # Bezeichnung mit Trennstrich, danach schon der Wert: „… bei Pflicht- versichert bei Schäden“
@@ -581,7 +584,7 @@ def _ist_kopf(s: str, naechste: str = "") -> bool:
     # dagegen der Rest einer Tabellenzeile („Sachen durch Unfall des Fahrzeugs“)
     vor_frage = bool(_WAS.match(naechste) or (naechste.endswith("?") and naechste[:1].isupper())) and len(s) <= 70 \
         and not re.search(r"\d|[.,;:?]$", s) and not _KLEIN.search(s)
-    return bool(_UEBERSCHRIFTEN.match(s) or _ZWISCHENKOPF.match(s) or _WAS.match(s)
+    return bool(_UEBERSCHRIFTEN.match(s) or _ZWISCHENKOPF.match(s) or _KOPF_SCHWACH.match(s) or _WAS.match(s)
                 or (s.endswith("?") and len(s) <= 90 and s[:1].isupper()) or vor_frage or (_KOPF_SPARTE.match(s) and len(s) <= 60 and not _KLEIN.search(s)) or _KFZ_KOPF.match(s))
 
 
@@ -591,7 +594,7 @@ def _zeile(s: str) -> tuple[str, str] | None:
         x, w = s.split(_TRENNER, 1)
         return x, w
     v = _VERSICHERT.match(s)
-    if v and len(s) <= 140 and not re.search(r"(?:[:;,]|[a-zäöüß]{4,}\.)$", v.group(1)):
+    if v and len(s) <= 240 and not re.search(r"(?:[:;,]|[a-zäöüß]{4,}\.)$", v.group(1)):
         return v.group(1), ("nicht " if v.group(2) else "") + "versichert"
     w = _ZEILE_MIT_WERT.match(s)
     if w and not re.search(r"[.:;]$", w.group(1)) and not _OFFEN.search(w.group(2)):
@@ -606,7 +609,7 @@ def _hat_wert(s: str) -> bool:
 def _schwach(s: str) -> bool:
     """„… Leitungen innerhalb des Hauses“: „innerhalb …“ kann Wert oder Teil der Bezeichnung sein."""
     zl = None if _TRENNER in s else _zeile(s)
-    return bool(zl and re.match(r"innerhalb\b", zl[1], re.IGNORECASE))
+    return bool(zl and (re.match(r"innerhalb\b", zl[1], re.IGNORECASE) or _BINDEWORT.search(zl[1])))
 
 
 def _listenwert(z: list[str]) -> list[str]:
@@ -679,7 +682,16 @@ def _tabelle(z: list[str], koepfe: frozenset[str] = frozenset()) -> list[str]:
         return k < len(z) and not wert(k) and not stark(k) and not z[k].startswith("- ") and not _hat_wert(z[k])
 
     def offen(x: str, weiter_: str) -> bool:  # Bezeichnung x ist sicher noch nicht zu Ende
-        return bool((_OFFEN.search(x) and weiter_[:1].islower()) or _BINDEWORT.search(x))
+        return bool((_OFFEN.search(x) and weiter_[:1].islower()) or _BINDEWORT.search(x) or x.count("(") > x.count(")"))
+
+    def fertig_(x: str) -> bool:  # Zeile endet nicht mitten im Satz
+        return not offen(x, "a") and not x.endswith(",")
+
+    def mitte(k: int) -> bool:  # Zeile k mit Wert ist die mittlere von drei („… Tätigkeiten / eingetretene … bis 3.000 EUR /
+        # und sonstigen Dritten“) – der Wert steht senkrecht in der Mitte der Bezeichnung
+        n = z[k + 1] if k + 1 < len(z) else ""
+        return bool(k < len(z) and _TRENNER not in z[k] and z[k][:1].islower() and _zeile(z[k]) and n
+                    and _FORTSETZUNG.match(n) and fertig_(n) and rest(k + 1))
 
     i = 0
     while i < len(z):
@@ -692,7 +704,8 @@ def _tabelle(z: list[str], koepfe: frozenset[str] = frozenset()) -> list[str]:
         # 1. Wort oder Satz geht in der nächsten Zeile weiter („… nach Feuer-, Ein- / bruch- … versichert“)
         if n1 and not wert(i) and not _hat_wert(s) and not wert(i + 1) and not n1.startswith("- ") \
                 and not (stark(i + 1) if offen(s, n1) else kopf(i + 1)) \
-                and (offen(s, n1) or s.endswith(",") or n1.startswith("(")):
+                and (offen(s, n1) or s.endswith(",") or n1.startswith("(") or re.match(r"(?:und|oder|sowie|bzw\.?)\s", n1)
+                     or mitte(i + 1)):
             z[i + 1] = fliesstext([s, n1])
             i += 1
             continue
@@ -725,7 +738,7 @@ def _tabelle(z: list[str], koepfe: frozenset[str] = frozenset()) -> list[str]:
             k = i + 2
             n2 = z[k] if k < len(z) else ""
             if not re.search(r"[.:]$", s) and not n2.endswith(":") and (
-                    (offen(s, n2) and rest(k))
+                    ((offen(s, n2) or s.endswith(",")) and rest(k))
                     or (frei(k) and (n2[:1].islower() or (not s.startswith("- ") and not neu(k))))):
                 z[k] = f"{fliesstext([s, z[k]])}{_TRENNER}{n1}"
                 i = k
@@ -737,7 +750,12 @@ def _tabelle(z: list[str], koepfe: frozenset[str] = frozenset()) -> list[str]:
         zl = None if wert(i) else _zeile(s)
         if zl:
             x, w = zl
-            if (offen(x, n1) or x.endswith(",")) and rest(i + 1) and not neu(i + 1):
+            if re.fullmatch(r"(?:EUR|Euro|€)", n1) and re.search(r"\d$", x):  # „… bis 12.000 versichert / EUR“
+                z[i + 1] = f"{x} {n1}{_TRENNER}{w}"
+                i += 1
+                continue
+            if (offen(x, n1) or x.endswith(",") or (_FORTSETZUNG.match(n1) and fertig_(n1))) and rest(i + 1) \
+                    and not neu(i + 1):
                 z[i + 1] = f"{fliesstext([x, n1])}{_TRENNER}{w}"
                 i += 1
                 continue
@@ -799,6 +817,11 @@ def bloecke(zeilen_: list[str], tabelle: bool = False, koepfe: frozenset[str] = 
                 aus.append({"t": "nein" if w.lower().startswith("nicht") else "ja", "x": x})
             else:
                 aus.append({"t": "wert", "x": x, "w": re.sub(r"(^|, )versichert\s+", r"\1", w)})
+            continue
+        if tabelle and not puffer and len(s) <= 60 and s[:1].isupper() and not re.search(r"\d|[.,;:!?]$", s) \
+                and not _BINDEWORT.search(s) and not naechste.startswith("- ") and (
+                    _TRENNER in naechste or (i + 2 < len(zeilen_) and _TRENNER in zeilen_[i + 2])):
+            aus.append({"t": "h", "x": s})  # Gruppe innerhalb der Tabelle („Freizeit, Sport und Hobby“)
             continue
         fortsetzung = bool(puffer) and bool(re.search(r"[A-Za-zäöüß,-]$", puffer[-1])) and s[:1].islower()
         if not fortsetzung and (_norm(s) in koepfe or _ist_kopf(s, naechste)):

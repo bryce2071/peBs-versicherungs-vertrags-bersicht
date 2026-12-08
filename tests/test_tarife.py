@@ -327,7 +327,10 @@ def test_tabelle_mehrzeilige_bezeichnungen():
               # Wert in der Zeile eines Punkts gilt für die ganze Aufzählung
               "Diebstahl vom Balkon von", "- Wäsche", "- Sonnenschirmen versichert bis 800 EUR", "- Blumenkästen",
               "Maximierung der Summe 2-fach",
-              "Baustein Plus", "Was ist versichert", "Garantie versichert"]
+              "Baustein Plus", "Was ist versichert", "Garantie versichert",
+              # Bezeichnung endet mit Komma, danach gleich der Wert der nächsten Zeile
+              "Wasseraustritt aus Becken, Fässern,", "versichert", "Brunnen und Teichen",
+              "versichert innerhalb von Ge-", "Wasseraustritt aus Rinnen", "bäuden"]
     b = tarife.bloecke(zeilen, tabelle=True)
     assert b == [
         {"t": "h", "x": "Was ist versichert?"},
@@ -349,7 +352,9 @@ def test_tabelle_mehrzeilige_bezeichnungen():
         {"t": "wert", "x": "Diebstahl vom Balkon von", "w": "bis 800 EUR"},
         {"t": "li", "x": "Wäsche"}, {"t": "li", "x": "Sonnenschirmen"}, {"t": "li", "x": "Blumenkästen"},
         {"t": "wert", "x": "Maximierung der Summe", "w": "2-fach"},
-        {"t": "h", "x": "Baustein Plus"}, {"t": "h", "x": "Was ist versichert"}, {"t": "ja", "x": "Garantie"}]
+        {"t": "h", "x": "Baustein Plus"}, {"t": "h", "x": "Was ist versichert"}, {"t": "ja", "x": "Garantie"},
+        {"t": "ja", "x": "Wasseraustritt aus Becken, Fässern, Brunnen und Teichen"},
+        {"t": "wert", "x": "Wasseraustritt aus Rinnen", "w": "innerhalb von Gebäuden"}]
     # bekannte Überschriften (Tarifname) auch ohne Frage danach
     k = tarife.bloecke(["Musterhaftpflicht KOMPAKT", "Versicherungssumme", "pauschale Summe für Personen-, Sach- und",
                         "10.000.000 EUR", "Vermögensschäden"], tabelle=True,
@@ -357,6 +362,49 @@ def test_tabelle_mehrzeilige_bezeichnungen():
     assert k == [{"t": "h", "x": "Musterhaftpflicht KOMPAKT"}, {"t": "h", "x": "Versicherungssumme"},
                  {"t": "wert", "x": "pauschale Summe für Personen-, Sach- und Vermögensschäden", "w": "10.000.000 EUR"}]
     assert not any("\x1f" in str(x) for x in b + k)
+
+
+def test_tabelle_gruppen_und_fortsetzungen():
+    """Gruppen innerhalb der Tabelle und Fortsetzungszeilen wie in Haftpflicht-Übersichten (erfundene Zeilen)."""
+    zeilen = ["Versicherungssumme", "pauschale Summe für Personen-, Sach- und", "10.000.000 EUR", "Vermögensschäden",
+              "Geltungsbereich", "vorübergehender Aufenthalt weltweit ohne Begrenzung",
+              "Haushalt und Familie", "Kinderbetreuung versichert",
+              "Verlust fremder Schlüssel versichert bis 20.000 EUR", "und Chipkarten inkl. 7 Tage Objektschutz",
+              "Freizeit und Sport", "Ausübung von Sport (außer Jagd) versichert",
+              "Halten zahmer Haustiere (nicht", "Hunde und Pferde sowie das gewerbliche Halten von versichert", "Nutztieren)",
+              "eigene Segelboote mit Segelfläche bis 10 qm oder", "versichert", "5 m Länge",
+              "Flugmodelle und Drachen (gleich, ob", "diese versicherungspflichtig sind oder durch versichert bis 3 kg Gewicht",
+              "Motoren angetrieben werden)",
+              "Sonstiges", "Schäden aus Nebentätigkeit bis 10.000 versichert", "EUR",
+              "aufgrund dienstlich veranlasster Tätigkeiten",
+              "eingetretene Schäden gegenüber Kollegen versichert bis 3.000 EUR", "und sonstigen Dritten",
+              "Rückstufung nach Schaden mit geliehenen",
+              "und überlassenen Fahrzeugen: Erstattung des Schadens, der durch die Rückstufung versichert",
+              "in der Kfz-Versicherung entsteht",
+              "Vorsorge", "für neu hinzukommende Risiken beitragsfrei bis zur nächsten Fälligkeit und bis zur versichert",
+              "Versicherungssumme",
+              "Für den Umfang sind die Bedingungen in diesem", "Vertrag maßgebend."]
+    assert tarife.bloecke(zeilen, tabelle=True) == [
+        {"t": "h", "x": "Versicherungssumme"},
+        {"t": "wert", "x": "pauschale Summe für Personen-, Sach- und Vermögensschäden", "w": "10.000.000 EUR"},
+        {"t": "h", "x": "Geltungsbereich"},
+        {"t": "p", "x": "vorübergehender Aufenthalt weltweit ohne Begrenzung"},
+        {"t": "h", "x": "Haushalt und Familie"}, {"t": "ja", "x": "Kinderbetreuung"},
+        {"t": "wert", "x": "Verlust fremder Schlüssel und Chipkarten inkl. 7 Tage Objektschutz", "w": "bis 20.000 EUR"},
+        {"t": "h", "x": "Freizeit und Sport"}, {"t": "ja", "x": "Ausübung von Sport (außer Jagd)"},
+        {"t": "ja", "x": "Halten zahmer Haustiere (nicht Hunde und Pferde sowie das gewerbliche Halten von Nutztieren)"},
+        {"t": "ja", "x": "eigene Segelboote mit Segelfläche bis 10 qm oder 5 m Länge"},
+        {"t": "wert", "x": "Flugmodelle und Drachen (gleich, ob diese versicherungspflichtig sind oder durch Motoren "
+                           "angetrieben werden)", "w": "bis 3 kg Gewicht"},
+        {"t": "h", "x": "Sonstiges"}, {"t": "ja", "x": "Schäden aus Nebentätigkeit bis 10.000 EUR"},
+        {"t": "wert", "x": "aufgrund dienstlich veranlasster Tätigkeiten eingetretene Schäden gegenüber Kollegen und "
+                           "sonstigen Dritten", "w": "bis 3.000 EUR"},
+        {"t": "ja", "x": "Rückstufung nach Schaden mit geliehenen und überlassenen Fahrzeugen: Erstattung des Schadens, "
+                         "der durch die Rückstufung in der Kfz-Versicherung entsteht"},
+        {"t": "h", "x": "Vorsorge"},
+        {"t": "ja", "x": "für neu hinzukommende Risiken beitragsfrei bis zur nächsten Fälligkeit und bis zur "
+                         "Versicherungssumme"},
+        {"t": "p", "x": "Für den Umfang sind die Bedingungen in diesem Vertrag maßgebend."}]
 
 
 def test_beitragsrechnung_mit_weiteren_angaben():
