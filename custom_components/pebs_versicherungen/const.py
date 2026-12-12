@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.20.0"
+VERSION = "1.21.0"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -137,6 +137,8 @@ PAPERLESS_SEITE = 100
 PAPERLESS_MAX = 600  # höchstens so viele Treffer der Suche prüfen
 DRIVE_MAX_DATEIEN = 400
 DRIVE_TIEFE = 4
+# Themen in peBs Ordnerstruktur (Dienst „ablageorte“), deren Ordner diese Integration in Synology Drive liest
+DRIVE_THEMEN = ["versicherungen", "finanzen", "steuern", "vertraege", "behoerden/rente"]
 DRIVE_ENDUNGEN = (".pdf", ".txt")
 IMAP_SUCHE_GMAIL = "from:coinbase.com (subject:gekauft OR subject:verkauft OR subject:Sparplan)"
 IMAP_MAX_NEU = 120

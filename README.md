@@ -19,7 +19,9 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 ## Funktionen
 
 - **Dokumente lesen:** Volltextsuche in Paperless-ngx (Zugang aus der vorhandenen Integration), optional PDFs aus
-  Ordnern in Synology Drive (über die WebDAV-Integration). Erkannt werden Versicherer, Vertragsnummer, Sparte(n),
+  Ordnern in Synology Drive (über die WebDAV-Integration). Welche Ordner, sagt **peBs Ordnerstruktur** (Dienst
+  `ablageorte`, Themen Versicherungen, Finanzen, Steuern, Verträge, Rente – in allen Bereichen wie „Meine Dateien“ und
+  einem gemeinsamen Ordner); eingetragene Ordner kommen dazu, ohne beides sucht die Integration selbst. Erkannt werden Versicherer, Vertragsnummer, Sparte(n),
   Beitrag und Zahlweise (auch je Baustein, z. B. Wohngebäude/Hausrat/Glas/Haftpflicht), gültig ab, Beginn, Ablauf,
   Hauptfälligkeit, Kündigung, beitragsfrei, Kennzeichen, versicherte Personen, Selbstbeteiligung, Wohnfläche,
   Rückkaufswerte, Ablaufleistungen, Fonds, Policendarlehen, Auszahlung bei Kündigung, Bausparguthaben,

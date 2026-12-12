@@ -38,7 +38,7 @@
           "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
           "paperless_suche": "Full-text search; only insurance/pension documents are evaluated.",
           "webdav_eintrag": "Access from the WebDAV integration (e.g. Synology Drive).",
-          "drive_ordner": "One folder per line or comma-separated, e.g. /home/Drive/Insurance. Empty = search matching folders automatically (names like Versicherung, Verträge, Vorsorge, Bank, Steuer).",
+          "drive_ordner": "One folder per line or comma-separated, e.g. /home/Drive/Insurance – in addition to the folders from peBs Ordnerstruktur (insurance, finances, taxes, contracts, pension in all areas). Empty and without peBs Ordnerstruktur = search matching folders automatically (names like Versicherung, Verträge, Vorsorge, Bank, Steuer).",
           "imap_eintrag": "Access from the IMAP integration – only Coinbase buy/sell confirmations are read, nothing is changed.",
           "intervall_stunden": "Hours between two fetches."
         }
@@ -110,7 +110,7 @@
           "paperless_eintrag": "Access from the Paperless-ngx integration (the token is not copied).",
           "paperless_suche": "Full-text search; only insurance/pension documents are evaluated.",
           "webdav_eintrag": "Access from the WebDAV integration (e.g. Synology Drive).",
-          "drive_ordner": "One folder per line or comma-separated, e.g. /home/Drive/Insurance. Empty = search matching folders automatically (names like Versicherung, Verträge, Vorsorge, Bank, Steuer).",
+          "drive_ordner": "One folder per line or comma-separated, e.g. /home/Drive/Insurance – in addition to the folders from peBs Ordnerstruktur (insurance, finances, taxes, contracts, pension in all areas). Empty and without peBs Ordnerstruktur = search matching folders automatically (names like Versicherung, Verträge, Vorsorge, Bank, Steuer).",
           "imap_eintrag": "Access from the IMAP integration – only Coinbase buy/sell confirmations are read, nothing is changed.",
           "intervall_stunden": "Hours between two fetches."
         }

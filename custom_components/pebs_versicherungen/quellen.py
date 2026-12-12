@@ -182,8 +182,10 @@ def _propfind_lesen(xml_text: str) -> list[dict[str, Any]]:
     return aus
 
 
-async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str]) -> list[dict[str, Any]]:
-    """PDF-/Textdateien und Finanzguru-Exporte unter den Ordnern (bis DRIVE_TIEFE Ebenen)."""
+async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str],
+                       fehlend: list[str] | None = None) -> list[dict[str, Any]]:
+    """PDF-/Textdateien und Finanzguru-Exporte unter den Ordnern (bis DRIVE_TIEFE Ebenen). Ordner, die es nicht (mehr)
+    gibt, kommen nach ``fehlend`` – ein Fehler ist es erst, wenn keiner der Ordner da ist."""
     import aiohttp  # noqa: PLC0415
 
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
@@ -192,6 +194,7 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
     wurzel_pfad = basis.path.rstrip("/")
     dateien: list[dict[str, Any]] = []
     gesehen: set[str] = set()
+    weg: list[str] = []
     offen = [(("/" + o.strip().strip("/")) if o.strip() else "", 0) for o in ordner]
     koerper = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/>'
                '<d:getlastmodified/><d:getcontentlength/></d:prop></d:propfind>')
@@ -208,7 +211,9 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
                 if antwort.status in (401, 403):
                     raise QuellenFehler("WebDAV lehnt den Zugang ab – Benutzer/Passwort der WebDAV-Integration prüfen.")
                 if antwort.status == 404:
-                    raise QuellenFehler(f"Ordner „{pfad}“ gibt es auf dem WebDAV-Server nicht.")
+                    if tiefe == 0:
+                        weg.append(pfad)
+                    continue
                 if antwort.status >= 400:
                     raise QuellenFehler(f"WebDAV antwortet mit Fehler {antwort.status} für „{pfad}“.")
                 text = await antwort.text()
@@ -222,6 +227,11 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
                 dateien.append(e)
             elif finanzguru.ist_export(e["pfad"]) and 0 < e["groesse"] <= finanzguru.MAX_GROESSE:
                 dateien.append(e)  # Finanzguru-Export (Excel) – wird gesondert gelesen
+    if fehlend is not None:
+        fehlend.extend(weg)
+    if weg and len(weg) >= len([o for o in ordner if o.strip()]):
+        raise QuellenFehler(f"Ordner „{weg[0]}“ gibt es auf dem WebDAV-Server nicht."
+                            + (f" (auch {len(weg) - 1} weitere nicht)" if len(weg) > 1 else ""))
     return dateien
 
 
