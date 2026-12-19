@@ -521,9 +521,14 @@ class Uebersicht:
             belege.append(b)
         fg = k.get("finanzguru") or {}
         for a in fg.get("auszuege") or []:
-            # nur Abbuchungen zu Versicherungen, Vorsorge und Sparen – wie beim PDF-Kontoauszug
-            relevant = [ab for ab in a["abbuchungen"] if ab.get("kategorie") in ("Versicherungen", "Sparen")
-                        or auslesen.ist_vertragszahlung(ab.get("empfaenger"), ab.get("zweck"))]
+            # nur Abbuchungen zu Versicherungen, Vorsorge und Sparen – wie beim PDF-Kontoauszug; „versicherung“: mit
+            # Bezug zu Versicherung, Bausparen oder Vorsorge (nur die zählen bei „Zahlungen ohne Vertrag“)
+            relevant = []
+            for ab in a["abbuchungen"]:
+                bezug = ab.get("kategorie") == "Versicherungen" or auslesen.ist_vertragszahlung(
+                    ab.get("empfaenger"), ab.get("zweck"))
+                if bezug or ab.get("kategorie") == "Sparen":
+                    relevant.append({**ab, "versicherung": bezug})
             auszuege.append({**a, "abbuchungen": relevant, "dokument": "finanzguru"})
         eingaben = daten["eingaben"]
         erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege, daten["antworten"],
@@ -560,7 +565,7 @@ class Uebersicht:
                                     k.get("kapital_quelle"), k["haushalt"], k["personen"],
                                     daten.get("freistellung_rollen"), kr, heute)
         st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute, fs=fs)
-        pr = pruefung.pruefen(vs, k["haushalt"], st, kr, daten["antworten"], heute)
+        pr = pruefung.pruefen(vs, k["haushalt"], st, kr, daten["antworten"], heute, konto=erg.get("konto"))
         dg = diagramme.berechnen(vs, kr, st, pr["befunde"], list(k["personen"]), heute)
         return {
             "version": VERSION, "stand": dt_util.now().isoformat(timespec="seconds"), "heute": heute,

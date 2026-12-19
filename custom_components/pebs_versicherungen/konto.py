@@ -139,6 +139,7 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
     muster = {v["id"]: [_muster(k) for k in _schluessel(v)] for v in vertraege}
     zugeordnet = 0
     ueber_betrag = 0
+    ohne: list[dict[str, Any]] = []  # zu keinem Vertrag (für „Zahlungen ohne Vertrag“ in zahlungen.py)
     for ab in abbuchungen:
         text = f"{ab.get('empfaenger') or ''} {ab.get('zweck') or ''}"
         treffer = [v for v in vertraege if any(m.search(text) for m in muster[v["id"]])]
@@ -158,6 +159,8 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
             ziel = _ueber_betrag(vertraege, ab)
             if ziel is not None:
                 treffer, wie = [ziel], "betrag"
+            else:
+                ohne.append(ab)
         if len(treffer) == 1:
             liste = treffer[0].setdefault("abbuchungen", [])
             # dieselbe Abbuchung aus PDF-Auszug und Finanzguru-Export nur einmal (Buchungstage können abweichen)
@@ -177,7 +180,8 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
         _doppelte_pruefen(vertraege, zeitraeume)
     return {"auszuege": len(auszuege), "von": zeitraeume[0][0] if zeitraeume else None,
             "bis": zeitraeume[-1][1] if zeitraeume else None, "zeitraeume": zeitraeume,
-            "abbuchungen": len(abbuchungen), "zugeordnet": zugeordnet, "ueber_betrag": ueber_betrag}
+            "abbuchungen": len(abbuchungen), "zugeordnet": zugeordnet, "ueber_betrag": ueber_betrag,
+            "_ohne": ohne}
 
 
 # ---------------------------------------------------------------- doppelte Verträge

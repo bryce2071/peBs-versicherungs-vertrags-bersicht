@@ -564,6 +564,38 @@ def _zahlung(vs: list[dict], heute: str) -> list[dict]:
     return aus
 
 
+def _ohne_vertrag(konto: dict | None) -> list[dict]:
+    """Laufende Zahlungen an Versicherer, Bausparkassen oder Vorsorge, zu denen kein Vertrag bekannt ist."""
+    aus = []
+    for r in (konto or {}).get("ohne_vertrag") or []:
+        nr = f" Nr. …{r['nummer'][-4:]}" if r.get("nummer") else ""
+        eine = r["anzahl"] == 1
+        rhythmus = "bisher einmal" if eine else r["zyklus_name"]
+        titel = f"Bezahlt, aber kein Vertrag: {r['anbieter']}{nr} – {_eur(r['betrag'])} {rhythmus}"
+        if eine:
+            text = f"Am {_datum(r['letzte'])} wurden {_eur(r['betrag'])} an {r['empfaenger']} abgebucht."
+        else:
+            text = (f"Seit {_datum(r['erste'])} {r['anzahl']} Zahlungen an {r['empfaenger']}, zuletzt am "
+                    f"{_datum(r['letzte'])} ({_eur(r['betrag'])}) – {r['zyklus_name']}, rund {_eur(r['jahr'])} im Jahr.")
+        if r.get("zweck"):
+            text += f" Verwendungszweck: „{r['zweck']}“."
+        if r.get("art"):
+            text += f" Laut Verwendungszweck vermutlich: {r['art']}."
+        text += (" Zu dieser Nummer gibt es kein Dokument in Paperless oder Synology Drive – der Vertrag fehlt deshalb "
+                 "in der Übersicht, bei den Beiträgen und in der Prüfung (doppelte Verträge, Fristen, Preise)."
+                 if r.get("nummer") else
+                 " Zu diesen Zahlungen passt kein Vertrag – er fehlt deshalb in der Übersicht, bei den Beiträgen und "
+                 "in der Prüfung.")
+        tipp = ("Versicherungsschein oder Beitragsrechnung hochladen („Dokument hochladen“ springt in peBs Assistent) – "
+                "dann erscheint der Vertrag mit allen Angaben, und die Zahlungen zählen dort. Gehört die Zahlung zu "
+                "keinem Vertrag für diese Übersicht, „Nicht aufnehmen“ antippen.")
+        aus.append(_befund("ohne_vertrag", r["schluessel"], "info" if eine else "mittel", titel, text, tipp, [],
+                           kategorie="sonstige", aktionen={"hochladen": {"nummer": r.get("nummer"),
+                                                                         "anbieter": r["anbieter"]}},
+                           betrag_jahr=r["jahr"]))
+    return aus
+
+
 def _daten(vs: list[dict], heute: str) -> list[dict]:
     aus = []
     for v in vs:
@@ -618,7 +650,8 @@ def bewertung(v: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------- Gesamt
 
 def pruefen(vertraege: list[dict[str, Any]], haushalt: dict[str, Any] | None = None, steuern: dict | None = None,
-            krypto: dict | None = None, antworten: dict[str, Any] | None = None, heute: str | None = None) -> dict:
+            krypto: dict | None = None, antworten: dict[str, Any] | None = None, heute: str | None = None,
+            konto: dict | None = None) -> dict:
     heute = heute or datetime.date.today().isoformat()
     haushalt = haushalt or {}
     befunde: list[dict] = []
@@ -629,6 +662,7 @@ def pruefen(vertraege: list[dict[str, Any]], haushalt: dict[str, Any] | None = N
     befunde += _luecken(vertraege, heute, haushalt)
     befunde += _krypto(krypto, heute)
     befunde += _steuer(steuern, heute)
+    befunde += _ohne_vertrag(konto)
     # gleiche IDs zusammenfassen (z. B. zwei Regeln für denselben Baustein)
     eindeutig: dict[str, dict] = {}
     for b in befunde:

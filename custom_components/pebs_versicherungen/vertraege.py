@@ -203,9 +203,12 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
             _eingabe_anwenden(v, aenderung[v["id"]], heute)
     # Abbuchungen laut Kontoauszug – auch, ob von doppelten Verträgen der ältere noch abgebucht wird
     kontostand = konto.zuordnen(vertraege, auszuege or [])
+    ohne = kontostand.pop("_ohne", [])
     # seit wann keine Zahlung mehr – vor _abgeleitet, weil der Status Beitragssummen und Fristen bestimmt
     if zahlungen_pruefen:
         zahlungen.beurteilen(vertraege, kontostand, antworten)
+        # bezahlt, aber zu keinem Vertrag: fehlt ein Vertrag in der Übersicht?
+        kontostand["ohne_vertrag"] = zahlungen.ohne_vertrag(ohne, kontostand.get("zeitraeume") or [])
     for v in vertraege:
         _abgeleitet(v, heute)  # ergänzt auch Tarife, die nur die Übersicht nennt
         for d in v["dokumente"]:

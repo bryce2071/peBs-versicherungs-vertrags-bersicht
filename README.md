@@ -63,6 +63,13 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   „neue Nummer (bisher: alte Nummer)“ beim neuen Vertrag; eine Buchung ganz ohne Nummer beim Vertrag, dessen
   Versicherer im Empfänger steht und dessen Beitrag genau passt – nur, wenn genau einer passt. Rückfragen an Claude
   bekommen die Zahlungen mit, und Claude prüft bei jedem Vertrag, seit wann keine Zahlung mehr kam.
+- **Bezahlt, aber kein Vertrag (ab 1.24):** Abbuchungen an Versicherer, Bausparkassen oder Vorsorge, die zu keinem
+  Vertrag passen, werden je Nummer im Verwendungszweck zusammengefasst (ohne Nummer: gleicher Empfänger und Betrag, ab
+  drei Zahlungen). Wird eine solche Reihe noch bezahlt, steht in der Prüfung „Bezahlt, aber kein Vertrag: …“ mit
+  Zahlungen, Rhythmus, Summe im Jahr, Verwendungszweck und – wenn erkennbar – der Art. „Dokument hochladen“ springt
+  in peBs Assistent (`window.pebsAssistent.oeffnen`, Ziel `versicherungen`, mit „Zurück zu …“); ist der
+  Versicherungsschein gelesen, verschwindet der Befund. „Nicht aufnehmen“ beantwortet ihn. Umbuchungen zwischen
+  eigenen Konten, Krypto-Börsen und reine Sparbuchungen ohne Bezug zu Versicherung oder Vorsorge zählen nicht.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.

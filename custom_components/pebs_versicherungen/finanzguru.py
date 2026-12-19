@@ -368,7 +368,8 @@ def auszuege(buchungen: list[dict[str, Any]], stand_iso: str | None = None) -> l
         if not re.search(r"\d{5}", text):
             continue
         e["abbuchungen"].append({"datum": b["datum"], "betrag": round(-b["betrag"], 2),
-                                 "empfaenger": b["gegenpartei"], "zweck": b["zweck"][:200], "kategorie": b["haupt"]})
+                                 "empfaenger": b["gegenpartei"], "zweck": b["zweck"][:200], "kategorie": b["haupt"],
+                                 "umbuchung": bool(b["umbuchung"])})
     aus = []
     for e in je.values():
         bis = e["bis"]

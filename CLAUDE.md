@@ -32,6 +32,12 @@
   `beurteilen` läuft in `vertraege.zusammenfuehren` vor `_abgeleitet`, `texte` nach dem Benennen. Wunsch des Nutzers:
   bei Verträgen immer auch prüfen, wie lange es keine Zahlung mehr gab – auch Claude bekommt das mit
   (`rueckfragen.ZAHLUNGEN_PRUEFEN` in `offene_auftraege`).
+- Bezahlt, aber kein Vertrag ab 1.24.0: `konto.zuordnen` sammelt Abbuchungen ohne Treffer (`_ohne`, wird in
+  `vertraege.zusammenfuehren` herausgenommen), `zahlungen.ohne_vertrag` fasst sie je Nummer im Zweck zusammen
+  (`konto["ohne_vertrag"]`, nur laufende Reihen; Umbuchungen, Krypto und `versicherung: False` – reine Sparbuchungen
+  aus dem Finanzguru-Export, gesetzt im Koordinator – zählen nicht). Befund `ohne_vertrag:<schluessel>` in
+  `pruefung.pruefen(..., konto=...)`; Knopf „Dokument hochladen“ nutzt `window.pebsAssistent.oeffnen` (peBs Assistent
+  führt die Karten, die das nutzen, in seiner CLAUDE.md – ändert sich `oeffnen`, hier mitziehen).
 - Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Dienste), `auftraege.py` (Rückfragen: Dienste, Zeitplan, Sofort-Start über `pebs_assistent.claude_starten`/`claude_status`, bei älteren Assistenten `sofort_test`; getestet mit den Attrappen in `tests/ha_attrappe.py`), `quellen.py` (Paperless, WebDAV, IMAP), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, Karte in `frontend/`.
 - Drive-Ordner ab 1.21.0 zentral: `ablageorte.py` (gleiche Datei in peBs Kontoauszüge, Krankenkassenleistungen und
   Strom & Wasser – dort mitziehen) fragt `pebs_ordnerstruktur.ablageorte` nach den Ordnern der Themen in

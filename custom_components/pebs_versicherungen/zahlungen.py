@@ -26,10 +26,11 @@ Benennen der Verträge (damit die Namen in den Texten stimmen).
 from __future__ import annotations
 
 import datetime
+import re
 from itertools import pairwise
 from typing import Any
 
-from . import konto, wissen
+from . import auslesen, finanzguru, konto, wissen
 
 ZYKLUS_NAME = {1: "monatlich", 2: "zweimonatlich", 3: "vierteljährlich", 6: "halbjährlich", 12: "jährlich"}
 ZAHLWEISE_MONATE = {"monatlich": 1, "zweimonatlich": 2, "vierteljährlich": 3, "halbjährlich": 6, "jährlich": 12}
@@ -269,6 +270,95 @@ def _seit_letzter(v: dict[str, Any], z: dict[str, Any], nach_id: dict[str, dict[
     else:
         z["urteil"] = "ausgeblieben"  # ein einzelner Monat kann sich verspäten
     return z
+
+
+# ---------------------------------------------------------------- Zahlungen ohne Vertrag
+
+# Referenzen am Ende des Verwendungszwecks (Ende-zu-Ende, Mandat, Gläubiger …) gehören nicht zum Zweck
+_REFERENZ = re.compile(r"\b(?:EREF|MREF|CRED|KREF|ABWA|ABWE|IBAN|BIC)\s*[:+]", re.IGNORECASE)
+_SVWZ = re.compile(r"^.*?\bSVWZ\s*[:+]\s*(?:[A-Z]{4}\s+)?(?:sonstige zahlung\s+)?", re.IGNORECASE)
+_KENNNUMMER = re.compile(r"(?<![0-9A-Za-z])(\d{7,}[Xx]?)(?![0-9A-Za-z])")
+# Art laut Verwendungszweck (nur ein Hinweis)
+_ART_HINWEIS = (
+    (r"\bRV\b|renten", "Rentenversicherung"), (r"\bLV\b|lebensvers", "Lebensversicherung"),
+    (r"berufsunf|\bBU\b", "Berufsunfähigkeitsversicherung"), (r"pflege", "Pflegeversicherung"),
+    (r"zahn", "Zahnzusatzversicherung"), (r"reise", "Reiseversicherung"),
+    (r"\bKV\b|kranken", "Krankenversicherung"), (r"unfall", "Unfallversicherung"),
+    (r"\bkfz\b|kraftfahr", "Kfz-Versicherung"), (r"haftpflicht", "Haftpflichtversicherung"),
+    (r"hausrat", "Hausratversicherung"), (r"wohngeb", "Wohngebäudeversicherung"),
+    (r"rechtsschutz", "Rechtsschutzversicherung"), (r"bauspar", "Bausparvertrag"),
+    (r"sterbe", "Sterbegeldversicherung"), (r"tierhalter|hunde|pferde|tierkranken", "Tierversicherung"),
+)
+MIN_OHNE_NUMMER = 3  # ohne Nummer im Text zählt eine Reihe erst ab so vielen gleichen Zahlungen
+
+
+def zweck_kurz(zweck: Any) -> str:
+    """Verwendungszweck ohne SEPA-Vorspann und Referenzen, auf eine Zeile gekürzt."""
+    z = _REFERENZ.split(str(zweck or ""))[0]
+    z = _SVWZ.sub("", z) if re.search(r"\bSVWZ\s*[:+]", z, re.IGNORECASE) else z
+    return " ".join(z.split())[:90]
+
+
+def _kennnummer(ab: dict[str, Any]) -> str | None:
+    """Erste längere Nummer im Zweck (sonst im Empfänger) – vermutlich die Vertragsnummer."""
+    for teil in (zweck_kurz(ab.get("zweck")), str(ab.get("empfaenger") or "")):
+        m = _KENNNUMMER.search(teil)
+        if m:
+            return m.group(1).upper()
+    return None
+
+
+def art_aus_text(text: str) -> str | None:
+    for muster, name in _ART_HINWEIS:
+        if re.search(muster, text or "", re.IGNORECASE):
+            return name
+    return None
+
+
+def ohne_vertrag(abbuchungen: list[dict[str, Any]], zeitraeume: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Abbuchungen mit Bezug zu Versicherung, Vorsorge oder Bausparen, die zu keinem Vertrag passen – je Nummer im
+    Verwendungszweck eine Reihe (ohne Nummer: gleicher Empfänger und Betrag, erst ab ``MIN_OHNE_NUMMER`` Zahlungen).
+    Nur Reihen, die noch laufen (letzte Zahlung innerhalb eines Zahlungsabstands vor dem Ende der Auszüge).
+    Umbuchungen zwischen eigenen Konten und Zahlungen an Krypto-Börsen zählen nicht."""
+    if not zeitraeume:
+        return []
+    stand = _tag(zeitraeume[-1][1])
+    reihen: dict[str, dict[str, Any]] = {}
+    for ab in abbuchungen:
+        if ab.get("umbuchung") or ab.get("versicherung") is False or not isinstance(ab.get("betrag"), (int, float)) \
+                or ab["betrag"] <= 0 or not ab.get("datum"):
+            continue
+        empfaenger = " ".join(str(ab.get("empfaenger") or "").split())[:60]
+        if finanzguru.KRYPTO.search(f"{empfaenger} {ab.get('zweck') or ''}"):
+            continue
+        nummer = _kennnummer(ab)
+        schluessel = (nummer.lstrip("0") or nummer) if nummer else \
+            f"{re.sub(r'[^a-z0-9]+', '-', empfaenger.lower()).strip('-')[:30]}|{ab['betrag']:.2f}"
+        r = reihen.setdefault(schluessel, {"schluessel": schluessel, "nummer": nummer, "zahlungen": []})
+        # dieselbe Zahlung aus PDF-Auszug und Finanzguru-Export nur einmal
+        if any(z["betrag"] == ab["betrag"] and abs((_tag(z["datum"]) - _tag(ab["datum"])).days) <= 4
+               for z in r["zahlungen"]):
+            continue
+        r["zahlungen"].append({"datum": str(ab["datum"])[:10], "betrag": round(float(ab["betrag"]), 2)})
+        if str(ab["datum"]) >= r.get("_zuletzt", ""):
+            r.update(_zuletzt=str(ab["datum"]), empfaenger=empfaenger, zweck=zweck_kurz(ab.get("zweck")))
+    aus = []
+    for r in reihen.values():
+        zahl = sorted(r.pop("zahlungen"), key=lambda z: z["datum"])
+        r.pop("_zuletzt", None)
+        if not r["nummer"] and len(zahl) < MIN_OHNE_NUMMER:
+            continue
+        zyklus, quelle = _zyklus({}, zahl)
+        letzte = _tag(zahl[-1]["datum"])
+        if konto._plus_monate(letzte, zyklus) + datetime.timedelta(days=TOLERANZ_TAGE[zyklus]) < stand:
+            continue  # vorbei – es wird nicht mehr bezahlt
+        betrag = zahl[-1]["betrag"]
+        r.update(anbieter=auslesen.versicherer(r["empfaenger"]) or r["empfaenger"] or "Unbekannt",
+                 art=art_aus_text(f"{r['empfaenger']} {r['zweck']}"), anzahl=len(zahl), erste=zahl[0]["datum"],
+                 letzte=zahl[-1]["datum"], betrag=betrag, zyklus=zyklus, zyklus_name=ZYKLUS_NAME[zyklus],
+                 zyklus_quelle=quelle, jahr=round(betrag * 12 / zyklus, 2), zahlungen=zahl[-6:], stand=str(stand))
+        aus.append(r)
+    return sorted(aus, key=lambda r: -r["jahr"])
 
 
 # ---------------------------------------------------------------- Texte (nach dem Benennen der Verträge)

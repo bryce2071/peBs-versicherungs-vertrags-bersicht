@@ -219,3 +219,51 @@ def test_direkt_nach_dem_neustart_noch_nicht_beurteilen():
     v = _v(erg, "11100022233")
     assert "zahlung" not in v and v["status"] == "aktiv" and len(v["abbuchungen"]) == 19
     assert not [b for b in _befunde(erg) if b["regel"] == "zahlung"]
+
+
+def test_bezahlt_aber_kein_vertrag():
+    belege = [_beleg(1, "2025-03-01", "police", [_fakt("11100022233")])]
+    fremd = [(d, 51.0, f"SEPA-BASISLASTSCHRIFT SVWZ+ OTHR sonstige Zahlung RV 00987654321 51,00. EUR Btr. {d[5:7]}/{d[2:4]} "
+                       "EREF+ 123456789012/0001 MREF+ 99988877766 CRED+ DE00ZZZ00000000000")
+             for d, _, _ in _monatlich("x", "2025-01", "2026-11")]
+    alt = [("2023-03-01", 30.0, "Unfall-Versicherung 44433322211 BTR. 03/23")]  # vorbei – keine Meldung
+    jaehrlich = [("2025-06-02", 123.0, "Unfall-Versicherung 55544433322 BTR. 06/25"),
+                 ("2026-06-01", 123.0, "Unfall-Versicherung 55544433322 BTR. 06/26")]
+    ohne_nummer = [(d, 7.5, "Beitrag Schutzbrief") for d in ("2026-09-15", "2026-10-15", "2026-11-16")]
+    umbuchung = {"datum": "2026-11-20", "betrag": 99.0, "empfaenger": "Musterschutz", "zweck": "Vertrag 1231231231",
+                 "umbuchung": True}
+    krypto = {"datum": "2026-11-21", "betrag": 25.0, "empfaenger": "Coinbase Versicherung", "zweck": "Sparplan 4564564564"}
+    sparen = {"datum": "2026-11-22", "betrag": 50.0, "empfaenger": "Fondsbank", "zweck": "Sparplan 7897897897",
+              "versicherung": False}
+    auszug = _auszug(*_monatlich("11100022233", "2025-01", "2026-11"), *fremd, *alt, *jaehrlich, *ohne_nummer)
+    auszug["abbuchungen"] += [umbuchung, krypto, sparen]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [auszug])
+    reihen = {r["schluessel"]: r for r in erg["konto"]["ohne_vertrag"]}
+    assert set(reihen) == {"987654321", "55544433322", "musterschutz-versicherung-ag|7.50"}
+    rv = reihen["987654321"]
+    assert rv["nummer"] == "00987654321" and rv["anzahl"] == 23 and rv["zyklus_name"] == "monatlich"
+    assert rv["zweck"] == "RV 00987654321 51,00. EUR Btr. 11/26" and rv["art"] == "Rentenversicherung"
+    assert rv["jahr"] == 612.0 and rv["anbieter"] == "Musterschutz Versicherung AG" and len(rv["zahlungen"]) == 6
+    assert reihen["55544433322"]["zyklus_name"] == "jährlich" and reihen["55544433322"]["art"] == "Unfallversicherung"
+    befunde = {b["id"]: b for b in pruefung.pruefen(erg["vertraege"], {}, None, None, {}, HEUTE,
+                                                    konto=erg["konto"])["befunde"] if b["regel"] == "ohne_vertrag"}
+    b = befunde["ohne_vertrag:987654321"]
+    assert b["titel"] == "Bezahlt, aber kein Vertrag: Musterschutz Versicherung AG Nr. …4321 – 51,00 € monatlich"
+    assert b["schwere"] == "mittel" and b["vertraege"] == [] and b["betrag_jahr"] == 612.0
+    assert "Seit 01.01.2025 23 Zahlungen an Musterschutz Versicherung AG, zuletzt am 01.11.2026 (51,00 €)" in b["text"]
+    assert "vermutlich: Rentenversicherung" in b["text"] and "EREF" not in b["text"]
+    assert b["aktionen"] == {"hochladen": {"nummer": "00987654321", "anbieter": "Musterschutz Versicherung AG"}}
+    # „Nicht aufnehmen“ beantwortet den Befund
+    antw = {"ohne_vertrag:987654321": {"art": "gewollt"}}
+    befunde = pruefung.pruefen(erg["vertraege"], {}, None, None, antw, HEUTE, konto=erg["konto"])["befunde"]
+    assert not next(b for b in befunde if b["id"] == "ohne_vertrag:987654321")["offen"]
+
+
+def test_kein_hinweis_wenn_der_vertrag_bekannt_ist():
+    belege = [_beleg(1, "2025-03-01", "police", [_fakt("00987654321", "rente", 51.0)])]
+    fremd = [(d, 51.0, "RV 00987654321 Btr.") for d, _, _ in _monatlich("x", "2025-01", "2026-11")]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug(*fremd)])
+    assert erg["konto"]["ohne_vertrag"] == [] and _v(erg, "00987654321")["zahlung"]["urteil"] == "laeuft"
+    # direkt nach dem Neustart: noch keine Liste
+    assert "ohne_vertrag" not in vertraege.zusammenfuehren(belege, {}, HEUTE, [_auszug(*fremd)],
+                                                           zahlungen_pruefen=False)["konto"]

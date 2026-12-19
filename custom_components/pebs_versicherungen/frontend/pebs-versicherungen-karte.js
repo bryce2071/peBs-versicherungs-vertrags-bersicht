@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.23.2";
+const VERSION = "1.24.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -2225,6 +2225,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "<b>Zahlungen prüfen (neu in 1.23):</b> Bei jedem Vertrag sieht die Karte in den Kontoauszügen nach, wann er zuletzt bezahlt wurde, welche Termine seitdem fällig gewesen wären und ob die Auszüge sie überhaupt abdecken – und schätzt selbst ein, was daraus folgt: läuft, Zahlung fehlt, vermutlich beendet, keine Zahlung gefunden oder trotz Ende noch bezahlt. Mitgezählt wird, was dafür oder dagegen spricht: Der Nachfolger wird jetzt bezahlt (neue Nummer), Ablauf oder Kündigung, die Übersicht des Versicherers nennt ihn nicht mehr – oder ein neueres Dokument nennt ihn noch. In klaren Fällen gilt der Vertrag als „beendet“ und zählt nicht mehr zu den Beiträgen (Nachfolger bezahlt, Ablauf, Kündigung, fehlt in der Übersicht oder über 90 Tage über das bezahlte Ende hinaus); sonst steht er auf „unklar“. In der Prüfung bestätigst du das mit „Ist beendet“ oder widersprichst mit „Läuft noch“. Eigene Angaben gehen immer vor. Keine Abbuchung erwartet die Karte bei Betriebsrente, gesetzlicher Rente, Verträgen über den Arbeitgeber und Einmalbeiträgen.",
       "<b>Zuordnen der Zahlungen (neu in 1.23):</b> Nennt eine Buchung zwei Nummern – „neue Nummer (bisher: alte Nummer)“ –, zählt sie beim neuen Vertrag; bei Vorgänger und Nachfolger beim neueren. Steht gar keine Nummer in der Buchung, zählt sie beim Vertrag, dessen Versicherer im Empfänger steht und dessen Beitrag genau passt – aber nur, wenn das auf genau einen Vertrag zutrifft (aufgeklappt mit „über Versicherer und Betrag“ gekennzeichnet). Rückfragen an Claude bekommen die Zahlungen mit; Claude prüft bei jedem Vertrag, seit wann keine Zahlung mehr kam.",
+      "<b>Bezahlt, aber kein Vertrag (neu in 1.24):</b> Abbuchungen an Versicherer, Bausparkassen oder Vorsorge, die zu keinem Vertrag passen, fasst die Karte je Nummer im Verwendungszweck zusammen (ohne Nummer: gleicher Empfänger und Betrag, ab drei Zahlungen). Wird so eine Reihe noch bezahlt, steht in der Prüfung „Bezahlt, aber kein Vertrag: …“ – mit Zahlungen, Rhythmus, Summe im Jahr, Verwendungszweck und, wenn erkennbar, der Art (z. B. Rentenversicherung). „Dokument hochladen“ springt in peBs Assistent; sobald der Versicherungsschein gelesen ist, erscheint der Vertrag, und der Hinweis verschwindet. „Nicht aufnehmen“, wenn die Zahlung zu keinem Vertrag für diese Übersicht gehört. Umbuchungen zwischen eigenen Konten und Käufe bei Krypto-Börsen zählen nicht.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "<b>Ordner in Synology Drive (neu in 1.21):</b> Welche Ordner gelesen werden, sagt peBs Ordnerstruktur – Versicherungen, Finanzen, Steuern, Verträge und Rente aus ihrer angelegten Struktur, in allen Bereichen (z. B. „Meine Dateien“ und ein gemeinsamer Ordner). Hat ein Bereich noch keine Struktur (etwa ein gemeinsamer Ordner vor dem Aufräumen), nennt peBs Ordnerstruktur dort die vorhandenen Ordner, die zu diesen Themen passen; Ordner mit unklarem Inhalt bleiben außen vor. Benennst oder verschiebst du dort einen Ordner der Struktur, liest diese Integration von selbst den neuen. Eigene Ordner aus den Einstellungen kommen dazu; ohne peBs Ordnerstruktur sucht sie wie bisher selbst nach passenden Namen. Unter „Dokumente“ steht bei jedem Ordner, woher er kommt – und welche eingetragenen Ordner es nicht mehr gibt.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, einer Aufgabe für die Steuererklärung, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen, der Steuererklärung oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
@@ -2267,6 +2268,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
         "<b>Befunde zur Zahlung (neu in 1.23):</b> „vermutlich abgelaufen – letzte Zahlung am …“, „umgestellt – weiter bezahlt wird …“, „Zahlung fehlt seit …“ (bei Haus-, Haftpflicht-, Fahrzeug- und Existenzschutz als Wichtig, weil ohne Beitrag der Schutz entfallen kann), „keine Zahlung in den Kontoauszügen“ oder „als beendet geführt, aber noch bezahlt“. Dort stehen statt „Ist so gewollt“ die Knöpfe <b>Läuft noch</b> – der Vertrag zählt weiter wie laufend, bis wieder eine Zahlung kommt und danach erneut eine ausbleibt – und <b>Ist beendet</b>: trägt beim Vertrag den Status „beendet“ ein, mit dem Tag, bis zu dem er bezahlt ist, als Ende (unter „Angaben korrigieren“ änderbar). Notiz und Rückfrage an Claude gehen wie bei jedem Befund.",
+        "<b>Bezahlt, aber kein Vertrag (neu in 1.24):</b> Zahlungen an Versicherer, Bausparkassen oder Vorsorge, die noch laufen, aber zu keinem bekannten Vertrag gehören – je Nummer im Verwendungszweck ein Befund (zwei und mehr Zahlungen: Mittel, bisher eine: Info). <b>Dokument hochladen</b> springt in peBs Assistent: oben steht, wofür hochgeladen wird, das Dokument geht direkt an Versicherungen & Verträge, „Zurück zu Versicherungen & Verträge“ bringt dich hierher zurück. Ist der Vertrag danach bekannt, verschwindet der Befund von selbst. <b>Nicht aufnehmen</b> blendet ihn als beantwortet aus – etwa für eine Mitgliedschaft, die keine Versicherung ist.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
@@ -2413,6 +2415,20 @@ class PebsVersicherungenKarte extends HTMLElement {
         });
       }
       return this._dienst("befund_beantworten", daten);
+    }
+    if (a === "ohne-hochladen") {
+      // Zahlungen ohne Vertrag: zum Hochladen in peBs Assistent springen (Weitergabe an Versicherungen, mit „Zurück“)
+      const nr = el.dataset.nummer ? ` Nr. …${el.dataset.nummer.slice(-4)}` : "";
+      let ok = false;
+      try {
+        ok = window.pebsAssistent?.oeffnen ? await window.pebsAssistent.oeffnen(this._hass, {
+          ansicht: "hochladen", ziel: "versicherungen",
+          titel: `Vertrag ${el.dataset.anbieter || ""}${nr} hochladen`.replace(/\s+/g, " "),
+          zurueck: location.pathname + location.search, zurueckText: "Zurück zu Versicherungen & Verträge",
+          herkunft: "Versicherungen › Prüfung" }) : false;
+      } catch (_) { ok = false; }
+      if (!ok) this._meldung("peBs Assistent ist nicht erreichbar – den Versicherungsschein bitte in Paperless ablegen, er wird beim nächsten Abruf gelesen.");
+      return;
     }
     if (a === "zahlung-laeuft") {
       // Befund zur Zahlung: der Vertrag läuft weiter – gilt, bis wieder eine Zahlung kommt und danach eine ausbleibt
@@ -3536,6 +3552,7 @@ class PebsVersicherungenKarte extends HTMLElement {
   // Text zur Antwort auf einen Befund (beim Befund zur Zahlung heißt „gewollt“ „Läuft noch“)
   _antwortName(b, art) {
     if (b.regel === "zahlung" && art === "gewollt") return "Läuft noch";
+    if (b.regel === "ohne_vertrag" && art === "gewollt") return "Nicht aufnehmen";
     return { gewollt: "Ist so gewollt", geaendert: "Geändert", notiz: "Notiz" }[art] || art;
   }
 
@@ -3543,6 +3560,12 @@ class PebsVersicherungenKarte extends HTMLElement {
   _antwortKnoepfe(b) {
     const a = b.antwort;
     if (a && a.art !== "notiz") return `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`;
+    // Bezahlt, aber kein Vertrag: Dokument über peBs Assistent hochladen oder bewusst nicht aufnehmen
+    if (b.regel === "ohne_vertrag") {
+      const h = b.aktionen?.hochladen || {};
+      return `<button class="knopf" data-aktion="ohne-hochladen" data-nummer="${esc(h.nummer || "")}" data-anbieter="${esc(h.anbieter || "")}" title="Versicherungsschein oder Beitragsrechnung in peBs Assistent hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon> Dokument hochladen</button>`
+        + `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="gewollt" title="Gehört zu keinem Vertrag für diese Übersicht">Nicht aufnehmen</button>`;
+    }
     const za = b.regel === "zahlung" && b.aktionen && b.aktionen.laeuft ? b.aktionen : null;
     if (za) {
       const ende = za.beendet?.ende || "";
