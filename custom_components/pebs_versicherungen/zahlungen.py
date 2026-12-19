@@ -288,13 +288,18 @@ def texte(vertraege: list[dict[str, Any]]) -> None:
             if nf:
                 satz = (f"Laut Konto umgestellt: Weiter bezahlt wird „{namen.get(nf['vertrag']) or 'der Nachfolger'}“ "
                         f"(zuletzt am {_de(nf['letzte'])}), dieser Vertrag seit {_de(z['letzte'])} nicht mehr.")
-            else:
+            elif z.get("letzte"):
                 satz = ("Laut Konto vermutlich abgelaufen" if z["status_auto"] == "beendet" else
-                        "Laut Konto vermutlich beendet") + f": {z['kurz']}."
+                        "Laut Konto vermutlich beendet") + f": seit {_de(z['letzte'])} keine Zahlung."
+            else:
+                ld = (z.get("letztes_dokument") or {}).get("datum")
+                satz = ("Vermutlich beendet: in den Kontoauszügen nie bezahlt"
+                        + (f", das letzte Dokument ist vom {_de(ld)}" if ld else "") + ".")
             satz += " Läuft er doch weiter, beim Befund „Läuft noch“ antippen."
             v["hinweis_status"] = f"{alt} {satz}" if alt else satz
         elif v.get("status") == "unklar" and z.get("urteil") == "laeuft":
-            satz = f"Laut Konto wird er aber noch bezahlt: zuletzt am {_de(z['letzte'])} ({_eur(z.get('betrag'))})."
+            satz = (f"Laut Konto wird er {'aber ' if alt else ''}noch bezahlt: zuletzt am {_de(z['letzte'])} "
+                    f"({_eur(z.get('betrag'))}).")
             v["hinweis_status"] = f"{alt} {satz}" if alt else satz
 
 

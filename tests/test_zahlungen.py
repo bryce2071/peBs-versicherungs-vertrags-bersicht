@@ -116,6 +116,7 @@ def test_neue_nummer_bisher_alte_nummer():
     assert z["urteil"] == "vermutlich_beendet" and z["sicher"] and alt["status"] == "beendet"
     assert z["status_vorher"] == "unklar" and {i["art"] for i in z["indizien"]} == {"nachfolger", "uebersicht"}
     assert "Weiter bezahlt wird „Krankenzusatz · …566“ (zuletzt am 01.10.2026)" in z["text"]
+    assert alt["hinweis_status"].startswith("Nicht in der Übersicht von Musterschutz vom 01.12.2026 – vermutlich")
     assert "Laut Konto umgestellt: Weiter bezahlt wird „Krankenzusatz · …566“" in alt["hinweis_status"]
     assert "läuft also unter der neuen Nummer weiter" in z["text"]
     befunde = _befunde(erg)
@@ -136,6 +137,8 @@ def test_nie_bezahlt_und_lange_kein_dokument_ist_unklar():
     assert z["urteil"] == "vermutlich_beendet" and not z["sicher"] and v["status"] == "unklar"
     assert "In den Kontoauszügen vom 01.06.2022 bis 30.11.2026 keine Zahlung" in z["text"]
     assert "Das letzte Dokument dazu ist vom 04.02.2024." in z["text"] and "steht er auf „unklar“" in z["text"]
+    assert v["hinweis_status"].startswith("Vermutlich beendet: in den Kontoauszügen nie bezahlt, das letzte Dokument "
+                                          "ist vom 04.02.2024.")
     befunde = [b for b in _befunde(erg) if v["id"] in b["vertraege"]]
     assert [b["regel"] for b in befunde if b["regel"] in ("zahlung", "daten_status")] == ["zahlung"]
     assert befunde[0]["titel"].endswith("vermutlich beendet – keine Zahlung, kein neues Dokument")

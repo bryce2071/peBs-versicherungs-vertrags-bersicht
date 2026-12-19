@@ -799,8 +799,8 @@ def _uebersicht_abgleichen(vertraege: list[dict[str, Any]], belege: list[dict[st
             nr = nummer_norm(v.get("nummer"))
             if nr and nr not in nummern and (v.get("zuletzt_gesehen") or "") < datum:
                 v["status"] = "unklar"
-                v["hinweis_status"] = (f"Nicht in der Übersicht von {vers} vom {datum} – vermutlich beendet oder "
-                                       "umgestellt.")
+                v["hinweis_status"] = (f"Nicht in der Übersicht von {vers} vom {konto._de(datum)} – vermutlich "
+                                       "beendet oder umgestellt.")
                 v["nicht_in_uebersicht"] = {"versicherer": vers, "datum": datum}
 
 
