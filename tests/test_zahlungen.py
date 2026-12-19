@@ -207,3 +207,12 @@ def test_kuendigung_reicht_fuer_beendet_und_claude_bekommt_die_zahlungen():
     k = rueckfragen.vertrag_kontext(v)
     assert k["zahlung"]["urteil"] == "vermutlich_beendet" and k["zahlung"]["letzte"] == "2025-10-01"
     assert rueckfragen.vertrag_kurz(v)["zahlung"] == "seit 01.10.2025 keine Zahlung (vermutlich_beendet)"
+
+
+def test_direkt_nach_dem_neustart_noch_nicht_beurteilen():
+    belege = [_beleg(1, "2025-03-01", "police", [_fakt("11100022233")])]
+    auszuege = [_auszug(*_monatlich("11100022233", "2025-01", "2026-07"))]
+    erg = vertraege.zusammenfuehren(belege, {}, HEUTE, auszuege, zahlungen_pruefen=False)
+    v = _v(erg, "11100022233")
+    assert "zahlung" not in v and v["status"] == "aktiv" and len(v["abbuchungen"]) == 19
+    assert not [b for b in _befunde(erg) if b["regel"] == "zahlung"]

@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.23.0";
+const VERSION = "1.23.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -2258,7 +2258,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "<b>Originalbeschreibung</b> antippen: der vollständige Wortlaut aus dem Dokument mit Quelle und Datum (antippen öffnet das Dokument) – bei Sachversicherungen Abschnitt und Leistungsübersicht, bei Kfz der gewählte Schutz und das AKB-Kapitel, bei Kranken die Tarifzeile und Kurzerläuterung. Nennt nur die Übersicht des Versicherers einen Teil (z. B. Schutzbrief), fehlt der Text, bis die Police in Paperless oder Drive liegt.",
         "In der Leistungsübersicht steht je Zeile die Leistung mit ihrer Grenze rechts (z. B. „bis 10.000 EUR“) oder ✓ für versichert. Bei Kfz nennt der Versicherungsschein nur Leistung und Selbstbeteiligung – die AKB liegen ihm nicht bei; enthält ein Dokument die AKB in lesbarer (einspaltiger) Form, kommt das passende Kapitel dazu.",
         "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Zahlungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
-        "<b>Zahlungen</b> (aufgeklappt, neu in 1.23): oben die Einschätzung mit farbigem Strich – grün „Läuft“, orange „Zahlung fehlt“, „Vermutlich beendet“ oder „Noch bezahlt“, grau „Keine Zahlung gefunden“ –, dazu zuletzt bezahlt am … (Betrag, Zahlweise), bezahlt bis …, welcher Termin ohne Zahlung blieb, bis wann die Kontoauszüge reichen und was für oder gegen ein Ende spricht; darunter die letzten sechs Abbuchungen. Stimmt mit den Zahlungen etwas nicht, steht das auch in der Liste orange unter dem Namen (z. B. „seit 01.07.2026 keine Zahlung“).",
+        "<b>Zahlungen</b> (aufgeklappt, neu in 1.23): oben die Einschätzung mit farbigem Strich – grün „Läuft“, orange „Zahlung fehlt“, „Vermutlich beendet“ oder „Noch bezahlt“, grau „Keine Zahlung gefunden“ –, dazu zuletzt bezahlt am … (Betrag, Zahlweise), bezahlt bis …, welcher Termin ohne Zahlung blieb, bis wann die Kontoauszüge reichen und was für oder gegen ein Ende spricht; darunter die letzten sechs Abbuchungen. Stimmt mit den Zahlungen etwas nicht, steht das auch in der Liste orange unter dem Namen (z. B. „seit 01.07.2026 keine Zahlung“). Direkt nach einem Neustart von Home Assistant fehlt die Einschätzung ein paar Minuten, bis der Finanzguru-Export wieder gelesen ist – so lange ändert sich an Status und Befunden nichts.",
         "Unter den Eckdaten eines aufgeklappten Vertrags: <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – mit Versicherer, Nummer, Beitrag, Einschätzung (Notwendigkeit), Beginn, Kündigungs- und Sonderkündigungsfrist, künftigem Beitrag, Kontoauszug, Zahlungen und den Befunden des Vertrags. Die Befunde darunter haben eigene Knöpfe.",
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
@@ -3269,9 +3269,11 @@ class PebsVersicherungenKarte extends HTMLElement {
   _zahlungHtml(v) {
     const z = v.zahlung || {};
     const ab = v.abbuchungen || [];
-    if (!z.text && !ab.length) return "";
+    // direkt nach dem Neustart: Kontodaten noch nicht da – die Einschätzung kommt mit dem ersten Abruf
+    const laedt = !z.text && this._d?.konto_laedt ? `<div class="z-urteil z-info">Die Kontoauszüge werden nach dem Neustart noch geladen – die Einschätzung folgt in ein paar Minuten.</div>` : "";
+    if (!z.text && !ab.length && !laedt) return "";
     const marke = ZAHLUNG_MARKE[z.urteil];
-    const urteil = z.text ? `<div class="z-urteil ${marke ? marke[1] : ""}">${marke ? `<b>${esc(marke[0])}:</b> ` : ""}${esc(z.text)}</div>` : "";
+    const urteil = z.text ? `<div class="z-urteil ${marke ? marke[1] : ""}">${marke ? `<b>${esc(marke[0])}:</b> ` : ""}${esc(z.text)}</div>` : laedt;
     const liste = ab.length ? `<div class="z-liste">${ab.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}${a.wie === "betrag" ? " <small>(über Versicherer und Betrag)</small>" : ""}`).join("<br>")}<br><small>laut Konto${ab.length > 6 ? `, ${ab.length} insgesamt` : ""}</small></div>` : "";
     return urteil + liste;
   }

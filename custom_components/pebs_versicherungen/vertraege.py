@@ -136,12 +136,13 @@ def _gruppen_schluessel(f: dict[str, Any], beleg: dict[str, Any]) -> str:
 
 def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | None = None,
                     heute: str | None = None, auszuege: list[dict[str, Any]] | None = None,
-                    antworten: dict[str, Any] | None = None) -> dict[str, Any]:
+                    antworten: dict[str, Any] | None = None, zahlungen_pruefen: bool = True) -> dict[str, Any]:
     """Belege → Verträge. ``belege`` = [{quelle, id, titel, datum, art, versicherer, vertraege, url}].
 
     ``auszuege`` = Kontoauszüge [{zeitraum: {von, bis}, abbuchungen: [...]}] – zeigen, welche Verträge abgebucht werden
     und seit wann einer nicht mehr bezahlt wird. ``antworten`` = Antworten auf Befunde („Läuft noch“ beim Befund
-    zur Zahlung hält den Status).
+    zur Zahlung hält den Status). ``zahlungen_pruefen=False``: noch nicht beurteilen (direkt nach dem Neustart, bevor
+    der Finanzguru-Export gelesen ist – sonst sähen Verträge kurz anders aus).
     """
     heute = _heute(heute)
     eingaben = eingaben or {}
@@ -203,7 +204,8 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
     # Abbuchungen laut Kontoauszug – auch, ob von doppelten Verträgen der ältere noch abgebucht wird
     kontostand = konto.zuordnen(vertraege, auszuege or [])
     # seit wann keine Zahlung mehr – vor _abgeleitet, weil der Status Beitragssummen und Fristen bestimmt
-    zahlungen.beurteilen(vertraege, kontostand, antworten)
+    if zahlungen_pruefen:
+        zahlungen.beurteilen(vertraege, kontostand, antworten)
     for v in vertraege:
         _abgeleitet(v, heute)  # ergänzt auch Tarife, die nur die Übersicht nennt
         for d in v["dokumente"]:

@@ -273,6 +273,8 @@ class Uebersicht:
             kapital_quelle = {"laedt": not self.status.get("letzter_abruf")}
         return {"heute": self._heute(), "personen": anzeige, "krypto_bestand": bestand, "krypto_kurs_eur": kurs_eur,
                 "finanzguru": self.finanzguru, "kapital": kapital, "kapital_quelle": kapital_quelle,
+                # vor dem ersten Abruf nach dem Start fehlt der Finanzguru-Export noch: Zahlungen dann nicht beurteilen
+                "konto_laedt": not self.status.get("letzter_abruf"),
                 "haushalt": {"veranlagung": self.opt.get(CONF_VERANLAGUNG) or "zusammen",
                              "steuerberater": bool(self.opt.get(CONF_STEUERBERATER)),
                              "wohnflaeche": float(self.opt.get(CONF_WOHNFLAECHE) or 0) or None,
@@ -524,7 +526,8 @@ class Uebersicht:
                         or auslesen.ist_vertragszahlung(ab.get("empfaenger"), ab.get("zweck"))]
             auszuege.append({**a, "abbuchungen": relevant, "dokument": "finanzguru"})
         eingaben = daten["eingaben"]
-        erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege, daten["antworten"])
+        erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege, daten["antworten"],
+                                        zahlungen_pruefen=not k.get("konto_laedt"))
         if fg and erg.get("konto") is not None:
             erg["konto"]["finanzguru"] = {"stand": fg.get("stand"), "buchungen": fg.get("anzahl"),
                                           "konten": fg.get("konten"), "datei": str(fg.get("pfad") or "").rsplit("/", 1)[-1]}
@@ -561,6 +564,7 @@ class Uebersicht:
         dg = diagramme.berechnen(vs, kr, st, pr["befunde"], list(k["personen"]), heute)
         return {
             "version": VERSION, "stand": dt_util.now().isoformat(timespec="seconds"), "heute": heute,
+            "konto_laedt": bool(k.get("konto_laedt")),
             "personen": [{"id": p, "name": n} for p, n in k["personen"].items()], "haushalt": k["haushalt"],
             "kategorien": wissen.KATEGORIEN, "sparten": {s: w["name"] for s, w in wissen.SPARTEN.items()},
             "vertraege": vs, "dokumente": erg["dokumente"], "konto": erg.get("konto"), "pruefung": pr, "steuern": st,
@@ -584,11 +588,15 @@ class Uebersicht:
             h.update({"zuletzt": jetzt, "titel": b["titel"], "schwere": b["schwere"], "ersparnis": b.get("ersparnis"),
                       "erledigt": None})
             b["erstmals"] = h["erstmals"]
-        # direkt nach dem Neustart fehlen die Kontodaten noch – Befunde zu Freistellungsaufträgen dann nicht erledigen
+        # direkt nach dem Neustart fehlen die Kontodaten noch – Befunde zu Freistellungsaufträgen und Zahlungen dann
+        # nicht erledigen
         laedt = bool(((ergebnis.get("freistellung") or {}).get("quelle") or {}).get("laedt"))
+        konto_laedt = bool(ergebnis.get("konto_laedt"))
         for bid, h in hist.items():
             if bid not in aktuell and not h.get("erledigt"):
                 if laedt and bid.startswith(("fsa_", "steuer_fsa")):
+                    continue
+                if konto_laedt and bid.startswith("zahlung:"):
                     continue
                 h["erledigt"] = jetzt
         if len(hist) > HISTORIE_MAX:
