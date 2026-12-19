@@ -57,6 +57,11 @@ alle und uebersicht der Verträge.
 - **Wissen:** aktuelle Werte (Zinsen, Grenzen) im Web prüfen.
 - **Abbuchungen** mit kontoauszug_suchen (z. B. Vertragsnummer als suche, richtung „aus“), **weitere Dokumente** mit
   paperless_suchen – wie in Schritt 4.
+- **Zahlungen (ab 1.23.0):** Jeder Vertrag hat `zahlung` (letzte, bezahlt_bis, faellig, verpasst, urteil, indizien,
+  text); `offene_auftraege` liefert dazu `zahlungen_pruefen`: bei jedem Vertrag immer auch prüfen, seit wann keine
+  Zahlung mehr kam, bei Lücken mit kontoauszug_suchen nachsehen und nach eigenem Ermessen beurteilen, ob er abgelaufen
+  ist (Vorschlag status beendet mit ende). Steht so in der Antwort des Dienstes – die Anweisung muss dafür nicht
+  geändert werden.
 - **Freistellungsaufträge:** aus freistellung antworten (wo wurde Steuer einbehalten, passt die Verteilung, was ist bis
   wann zu tun); Zinsen und Steuer bei Bedarf mit kontoauszug_suchen („Kapitalertragsteuer“, „Zinsen“); aktuelle Werte
   (Sparer-Pauschbetrag, Basiszins) im Web prüfen. Aufträge trägt <Name> selbst ein – dafür gibt es keinen Vorschlag.

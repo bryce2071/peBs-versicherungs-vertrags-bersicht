@@ -49,6 +49,20 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   verbundenen Konten: Abbuchungen zu Versicherungen und Sparen werden über die Vertragsnummer den Verträgen
   zugeordnet, dieselbe Abbuchung aus PDF-Auszug und Export zählt nur einmal. Zahlungen an Krypto-Börsen zeigen den
   Sparplan-Betrag und Käufe, zu denen eine Kaufbestätigung fehlt. Ein neuer Export wird beim nächsten Abruf gelesen.
+- **Zahlungen prüfen (ab 1.23):** Bei jedem Vertrag sieht die Integration nach, wann er laut Kontoauszügen zuletzt
+  bezahlt wurde, welche Termine seitdem fällig gewesen wären (aus der Zahlweise, sonst aus den Abständen der Zahlungen)
+  und ob die Auszüge diese Termine abdecken. Daraus folgt nach eigenem Ermessen ein Urteil: läuft, Zahlung fehlt,
+  vermutlich beendet, keine Zahlung gefunden oder als beendet bzw. beitragsfrei geführt, aber noch bezahlt. Dafür
+  spricht, wenn der Nachfolger jetzt bezahlt wird (neue Nummer), der Ablauf vorbei ist, es eine Kündigung gibt oder die
+  Übersicht des Versicherers ihn nicht mehr nennt; dagegen ein neueres Dokument, das ihn noch nennt. In klaren Fällen
+  (eins dieser Indizien oder mehr als 90 Tage über das bezahlte Ende hinaus) gilt der Vertrag als „beendet“, sonst als
+  „unklar“; nie bezahlt und seit 18 Monaten kein Dokument ebenfalls „unklar“. In der Prüfung steht dazu ein Befund mit
+  „Läuft noch“ (gilt, bis wieder eine Zahlung kommt und danach erneut eine ausbleibt) und „Ist beendet“ (trägt den
+  Status mit dem bezahlten Ende als Ende ein). Eigene Angaben gehen vor. Keine Abbuchung erwartet bei Betriebsrente,
+  gesetzlicher Rente, Verträgen über den Arbeitgeber und Einmalbeiträgen. Beim Zuordnen zählt eine Buchung mit
+  „neue Nummer (bisher: alte Nummer)“ beim neuen Vertrag; eine Buchung ganz ohne Nummer beim Vertrag, dessen
+  Versicherer im Empfänger steht und dessen Beitrag genau passt – nur, wenn genau einer passt. Rückfragen an Claude
+  bekommen die Zahlungen mit, und Claude prüft bei jedem Vertrag, seit wann keine Zahlung mehr kam.
 - **Verträge zusammenführen:** gleiche Nummer = gleicher Vertrag. Aktueller Stand, **Preisverlauf** mit allen
   Änderungen (auch angekündigte), Vorgänger/Nachfolger (z. B. Paket auf neues Produkt umgestellt), Status
   (aktiv, beitragsfrei, gekündigt, beendet, unklar). Eigene Angaben gehen immer vor.

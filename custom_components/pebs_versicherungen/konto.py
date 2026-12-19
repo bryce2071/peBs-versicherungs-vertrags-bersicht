@@ -1,8 +1,14 @@
 """Abbuchungen aus Kontoauszügen und dem Finanzguru-Export den Verträgen zuordnen (ohne Home Assistant).
 
-Zugeordnet wird über die Vertragsnummer im Verwendungszweck. Bei doppelten Verträgen (gleiches Fahrzeug bzw. gleiche
-Haushalts-Sparte) zeigt das, ob der ältere noch abgebucht wird: Wurde er zu einem Termin, an dem er fällig gewesen
-wäre, nicht mehr abgebucht, der neuere aber schon, gilt er „laut Kontoauszug“ als beendet. Eigene Angaben gehen vor.
+Zugeordnet wird über die Vertragsnummer im Verwendungszweck. Nennt eine Buchung zwei Nummern – etwa nach einer
+Umstellung „neue Nummer (bisher: alte Nummer)“ –, zählt die als „bisher“ markierte nicht, und bei Vorgänger und
+Nachfolger bekommt der neueste die Zahlung. Steht gar keine Nummer im Text, zählt der Versicherer im Empfänger mit dem
+Betrag eines Beitrags – aber nur, wenn genau ein Vertrag passt (``wie: "betrag"``).
+
+Bei doppelten Verträgen (gleiches Fahrzeug bzw. gleiche Haushalts-Sparte) zeigt das, ob der ältere noch abgebucht
+wird: Wurde er zu einem Termin, an dem er fällig gewesen wäre, nicht mehr abgebucht, der neuere aber schon, gilt er
+„laut Kontoauszug“ als beendet. Eigene Angaben gehen vor. Wie lange ein Vertrag schon nicht mehr bezahlt wurde und
+was daraus folgt, beurteilt ``zahlungen.py``.
 """
 
 from __future__ import annotations
@@ -46,6 +52,52 @@ def _muster(k: str) -> re.Pattern[str]:
     return re.compile(r"(?<!\d)0*" + r"[ .]?".join(re.escape(c) for c in k) + r"(?!\d)", re.IGNORECASE)
 
 
+# „(bisher: 0945…)“, „alte Vertragsnummer 0945…“: diese Nummer ist die abgelöste
+_ALT_WORT = re.compile(r"(?:^|[^a-zäöüß])(?:bisher|bish\.|alte?|vormals|früher|frueher|ehemals|ehem\.|vorher)"
+                       r"[\W_]{0,3}(?:vertrags?(?:nummer|nr\.?)?|nummer|nr\.?)?[\W_]{0,3}$", re.IGNORECASE)
+_LANGE_NUMMER = re.compile(r"\d[\d .\-/]{5,}\d")
+# Allgemeine Wörter in Versicherernamen – zum Wiedererkennen im Empfänger zählen nur die eigenen
+_ALLGEMEIN = {"versicherung", "versicherungen", "lebensversicherung", "krankenversicherung", "sachversicherung",
+              "allgemeine", "deutsche", "der", "die", "und", "gmbh", "vvag", "kgaa", "ag", "se", "a.g."}
+
+
+def _nur_als_alte_nummer(muster: list[re.Pattern[str]], text: str) -> bool:
+    """Steht die Nummer nur als abgelöste im Text („… 97300512345 (bisher: 012345678)“)?"""
+    funde = [m for p in muster for m in p.finditer(text)]
+    return bool(funde) and all(_ALT_WORT.search(text[max(0, m.start() - 24):m.start()]) for m in funde)
+
+
+def _versicherer_woerter(v: dict[str, Any]) -> list[str]:
+    woerter = re.findall(r"[a-zäöüß0-9]+", str(v.get("versicherer") or "").lower())
+    return [w for w in woerter if len(w) >= 3 and w not in _ALLGEMEIN]
+
+
+def _betraege(v: dict[str, Any]) -> list[float]:
+    """Beträge je Zahlung, die zum Vertrag passen (aktueller und frühere Beiträge)."""
+    aus = [v.get("beitrag")] + [p.get("beitrag") for p in v.get("verlauf") or []]
+    return sorted({round(float(b), 2) for b in aus if isinstance(b, (int, float)) and b > 0})
+
+
+def _ueber_betrag(vertraege: list[dict[str, Any]], ab: dict[str, Any]) -> dict[str, Any] | None:
+    """Abbuchung ohne Vertragsnummer im Text: Versicherer im Empfänger und Betrag eines Beitrags – nur bei genau einem
+    passenden Vertrag. Steht eine andere lange Nummer im Text, gehört sie vermutlich zu einem anderen Vertrag."""
+    text = f"{ab.get('empfaenger') or ''} {ab.get('zweck') or ''}"
+    if _LANGE_NUMMER.search(text) or ab.get("betrag") is None:
+        return None
+    klein = text.lower()
+    betrag = abs(float(ab["betrag"]))
+    passend = []
+    for v in vertraege:
+        woerter = _versicherer_woerter(v)
+        if not woerter or not any(re.search(rf"(?<![a-zäöüß]){re.escape(w)}(?![a-zäöüß])", klein) for w in woerter):
+            continue
+        if v.get("beginn") and str(ab.get("datum") or "") < str(v["beginn"])[:10]:
+            continue
+        if any(abs(betrag - b) <= max(0.02, b * 0.005) for b in _betraege(v)):
+            passend.append(v)
+    return passend[0] if len(passend) == 1 else None
+
+
 def konto_aus_titel(titel: str | None) -> str | None:
     """Kontonummer aus dem Dateinamen eines Auszugs („1234567_2026_Nr.001_Kontoauszug_vom_….pdf“)."""
     m = re.match(r"(\d{5,12})_\d{4}_Nr\.\d+_Kontoauszug", str(titel or ""), re.IGNORECASE)
@@ -86,16 +138,37 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
                 abbuchungen.append(ab)
     muster = {v["id"]: [_muster(k) for k in _schluessel(v)] for v in vertraege}
     zugeordnet = 0
+    ueber_betrag = 0
     for ab in abbuchungen:
         text = f"{ab.get('empfaenger') or ''} {ab.get('zweck') or ''}"
         treffer = [v for v in vertraege if any(m.search(text) for m in muster[v["id"]])]
+        if len(treffer) > 1:
+            # Umstellung auf eine neue Nummer: „97300512345 (bisher: 012345678)“ – die abgelöste zählt nicht
+            neu = [v for v in treffer if not _nur_als_alte_nummer(muster[v["id"]], text)]
+            if len(neu) == 1:
+                treffer = neu
+        if len(treffer) > 1:
+            # Vorgänger und Nachfolger im selben Text: der neueste der Kette bekommt die Zahlung
+            ids = {v["id"] for v in treffer}
+            juengste = [v for v in treffer if v.get("nachfolger") not in ids]
+            if len(juengste) == 1:
+                treffer = juengste
+        wie = None
+        if not treffer:
+            ziel = _ueber_betrag(vertraege, ab)
+            if ziel is not None:
+                treffer, wie = [ziel], "betrag"
         if len(treffer) == 1:
             liste = treffer[0].setdefault("abbuchungen", [])
             # dieselbe Abbuchung aus PDF-Auszug und Finanzguru-Export nur einmal (Buchungstage können abweichen)
             if any(a.get("betrag") == ab.get("betrag") and abs((_tag(a["datum"]) - _tag(ab["datum"])).days) <= 4
                    for a in liste):
                 continue
-            liste.append({"datum": ab["datum"], "betrag": ab.get("betrag")})
+            eintrag = {"datum": ab["datum"], "betrag": ab.get("betrag")}
+            if wie:
+                eintrag["wie"] = wie
+                ueber_betrag += 1
+            liste.append(eintrag)
             zugeordnet += 1
     for v in vertraege:
         if v.get("abbuchungen"):
@@ -104,7 +177,7 @@ def zuordnen(vertraege: list[dict[str, Any]], auszuege: list[dict[str, Any]]) ->
         _doppelte_pruefen(vertraege, zeitraeume)
     return {"auszuege": len(auszuege), "von": zeitraeume[0][0] if zeitraeume else None,
             "bis": zeitraeume[-1][1] if zeitraeume else None, "zeitraeume": zeitraeume,
-            "abbuchungen": len(abbuchungen), "zugeordnet": zugeordnet}
+            "abbuchungen": len(abbuchungen), "zugeordnet": zugeordnet, "ueber_betrag": ueber_betrag}
 
 
 # ---------------------------------------------------------------- doppelte Verträge

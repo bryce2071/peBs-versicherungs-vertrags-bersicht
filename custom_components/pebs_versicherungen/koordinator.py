@@ -524,7 +524,7 @@ class Uebersicht:
                         or auslesen.ist_vertragszahlung(ab.get("empfaenger"), ab.get("zweck"))]
             auszuege.append({**a, "abbuchungen": relevant, "dokument": "finanzguru"})
         eingaben = daten["eingaben"]
-        erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege)
+        erg = vertraege.zusammenfuehren(belege, eingaben, heute, auszuege, daten["antworten"])
         if fg and erg.get("konto") is not None:
             erg["konto"]["finanzguru"] = {"stand": fg.get("stand"), "buchungen": fg.get("anzahl"),
                                           "konten": fg.get("konten"), "datei": str(fg.get("pfad") or "").rsplit("/", 1)[-1]}

@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.22.0";
+const VERSION = "1.23.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -36,6 +36,11 @@ const SCHWERE_ICON = { hoch: "mdi:alert-circle", mittel: "mdi:alert", info: "mdi
 const STATUS_TEXT = { aktiv: "aktiv", beitragsfrei: "beitragsfrei", gekuendigt: "gekündigt", beendet: "beendet",
   unklar: "unklar", unbestaetigt: "unbestätigt" };
 const ZAHLWEISEN = ["monatlich", "vierteljährlich", "halbjährlich", "jährlich", "einmalig"];
+// Einschätzung „seit wann keine Zahlung mehr“ (zahlungen.py): Beschriftung und Farbe; ohne Eintrag ohne Beschriftung
+const ZAHLUNG_MARKE = { laeuft: ["Läuft", "z-gut"], ausgeblieben: ["Zahlung fehlt", "z-warn"],
+  vermutlich_beendet: ["Vermutlich beendet", "z-warn"], nicht_gefunden: ["Keine Zahlung gefunden", "z-info"],
+  weiter_bezahlt: ["Noch bezahlt", "z-warn"] };
+const ZAHLUNG_PROBLEM = ["ausgeblieben", "vermutlich_beendet", "nicht_gefunden", "weiter_bezahlt"];
 const TABS = [
   ["uebersicht", "Übersicht", "mdi:view-dashboard-outline"], ["vertraege", "Verträge", "mdi:file-document-multiple-outline"],
   ["pruefung", "Prüfung", "mdi:clipboard-check-outline"], ["diagramme", "Diagramme", "mdi:chart-bar"],
@@ -2218,6 +2223,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>Sachliche Übersicht mit Quellen</b> – keine Versicherungs-, Anlage- oder Steuerberatung. Richtwerte und Steuerwerte stehen mit Stand und Quelle unter „Wissen“.",
       "Die Verträge entstehen von selbst aus den Dokumenten in Paperless-ngx und Synology Drive – Policen, Nachträge, Beitragsrechnungen, Übersichten wie „My AXA“ –, dazu Krypto aus der Coinbase-Integration und den Kaufbestätigungen per Mail. Gleiche Vertragsnummer heißt gleicher Vertrag; eigene Angaben gehen immer vor.",
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
+      "<b>Zahlungen prüfen (neu in 1.23):</b> Bei jedem Vertrag sieht die Karte in den Kontoauszügen nach, wann er zuletzt bezahlt wurde, welche Termine seitdem fällig gewesen wären und ob die Auszüge sie überhaupt abdecken – und schätzt selbst ein, was daraus folgt: läuft, Zahlung fehlt, vermutlich beendet, keine Zahlung gefunden oder trotz Ende noch bezahlt. Mitgezählt wird, was dafür oder dagegen spricht: Der Nachfolger wird jetzt bezahlt (neue Nummer), Ablauf oder Kündigung, die Übersicht des Versicherers nennt ihn nicht mehr – oder ein neueres Dokument nennt ihn noch. In klaren Fällen gilt der Vertrag als „beendet“ und zählt nicht mehr zu den Beiträgen (Nachfolger bezahlt, Ablauf, Kündigung, fehlt in der Übersicht oder über 90 Tage über das bezahlte Ende hinaus); sonst steht er auf „unklar“. In der Prüfung bestätigst du das mit „Ist beendet“ oder widersprichst mit „Läuft noch“. Eigene Angaben gehen immer vor. Keine Abbuchung erwartet die Karte bei Betriebsrente, gesetzlicher Rente, Verträgen über den Arbeitgeber und Einmalbeiträgen.",
+      "<b>Zuordnen der Zahlungen (neu in 1.23):</b> Nennt eine Buchung zwei Nummern – „neue Nummer (bisher: alte Nummer)“ –, zählt sie beim neuen Vertrag; bei Vorgänger und Nachfolger beim neueren. Steht gar keine Nummer in der Buchung, zählt sie beim Vertrag, dessen Versicherer im Empfänger steht und dessen Beitrag genau passt – aber nur, wenn das auf genau einen Vertrag zutrifft (aufgeklappt mit „über Versicherer und Betrag“ gekennzeichnet). Rückfragen an Claude bekommen die Zahlungen mit; Claude prüft bei jedem Vertrag, seit wann keine Zahlung mehr kam.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "<b>Ordner in Synology Drive (neu in 1.21):</b> Welche Ordner gelesen werden, sagt peBs Ordnerstruktur – Versicherungen, Finanzen, Steuern, Verträge und Rente aus ihrer angelegten Struktur, in allen Bereichen (z. B. „Meine Dateien“ und ein gemeinsamer Ordner). Hat ein Bereich noch keine Struktur (etwa ein gemeinsamer Ordner vor dem Aufräumen), nennt peBs Ordnerstruktur dort die vorhandenen Ordner, die zu diesen Themen passen; Ordner mit unklarem Inhalt bleiben außen vor. Benennst oder verschiebst du dort einen Ordner der Struktur, liest diese Integration von selbst den neuen. Eigene Ordner aus den Einstellungen kommen dazu; ohne peBs Ordnerstruktur sucht sie wie bisher selbst nach passenden Namen. Unter „Dokumente“ steht bei jedem Ordner, woher er kommt – und welche eingetragenen Ordner es nicht mehr gibt.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, einer Aufgabe für die Steuererklärung, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen, der Steuererklärung oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
@@ -2250,14 +2257,16 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Unter jedem Namen stehen die <b>Tarife</b>. Aufgeklappt unter den Personen je Tarif: was versichert ist (Satz aus dem Dokument), „Versichert gegen“ (Gefahren), Umfang und Bausteine (✓ versichert, ✗ nicht versichert), Leistungsgrenzen, Selbstbeteiligung und der Beitrag des Teils.",
         "<b>Originalbeschreibung</b> antippen: der vollständige Wortlaut aus dem Dokument mit Quelle und Datum (antippen öffnet das Dokument) – bei Sachversicherungen Abschnitt und Leistungsübersicht, bei Kfz der gewählte Schutz und das AKB-Kapitel, bei Kranken die Tarifzeile und Kurzerläuterung. Nennt nur die Übersicht des Versicherers einen Teil (z. B. Schutzbrief), fehlt der Text, bis die Police in Paperless oder Drive liegt.",
         "In der Leistungsübersicht steht je Zeile die Leistung mit ihrer Grenze rechts (z. B. „bis 10.000 EUR“) oder ✓ für versichert. Bei Kfz nennt der Versicherungsschein nur Leistung und Selbstbeteiligung – die AKB liegen ihm nicht bei; enthält ein Dokument die AKB in lesbarer (einspaltiger) Form, kommt das passende Kapitel dazu.",
-        "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Abbuchungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
-        "Unter den Eckdaten eines aufgeklappten Vertrags: <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – mit Versicherer, Nummer, Beitrag, Einschätzung (Notwendigkeit), Beginn, Kündigungs- und Sonderkündigungsfrist, künftigem Beitrag, Kontoauszug und den Befunden des Vertrags. Die Befunde darunter haben eigene Knöpfe.",
+        "Einen Vertrag antippen: Beitrag und Zahlweise, <b>Preisverlauf</b> mit allen Änderungen (auch angekündigten), Vorgänger und Nachfolger, Personen, Werte, Fristen, Dokumente und Zahlungen – dazu eine Rückfrage an Claude zu diesem Vertrag. Antworten dort lassen sich ebenso kopieren, teilen und als Aufgabe anlegen (siehe Tab Prüfung).",
+        "<b>Zahlungen</b> (aufgeklappt, neu in 1.23): oben die Einschätzung mit farbigem Strich – grün „Läuft“, orange „Zahlung fehlt“, „Vermutlich beendet“ oder „Noch bezahlt“, grau „Keine Zahlung gefunden“ –, dazu zuletzt bezahlt am … (Betrag, Zahlweise), bezahlt bis …, welcher Termin ohne Zahlung blieb, bis wann die Kontoauszüge reichen und was für oder gegen ein Ende spricht; darunter die letzten sechs Abbuchungen. Stimmt mit den Zahlungen etwas nicht, steht das auch in der Liste orange unter dem Namen (z. B. „seit 01.07.2026 keine Zahlung“).",
+        "Unter den Eckdaten eines aufgeklappten Vertrags: <b>Kopieren</b>, <b>Teilen</b> und <b>Als Aufgabe</b> – mit Versicherer, Nummer, Beitrag, Einschätzung (Notwendigkeit), Beginn, Kündigungs- und Sonderkündigungsfrist, künftigem Beitrag, Kontoauszug, Zahlungen und den Befunden des Vertrags. Die Befunde darunter haben eigene Knöpfe.",
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
       pruefung: [
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
+        "<b>Befunde zur Zahlung (neu in 1.23):</b> „vermutlich abgelaufen – letzte Zahlung am …“, „umgestellt – weiter bezahlt wird …“, „Zahlung fehlt seit …“ (bei Haus-, Haftpflicht-, Fahrzeug- und Existenzschutz als Wichtig, weil ohne Beitrag der Schutz entfallen kann), „keine Zahlung in den Kontoauszügen“ oder „als beendet geführt, aber noch bezahlt“. Dort stehen statt „Ist so gewollt“ die Knöpfe <b>Läuft noch</b> – der Vertrag zählt weiter wie laufend, bis wieder eine Zahlung kommt und danach erneut eine ausbleibt – und <b>Ist beendet</b>: trägt beim Vertrag den Status „beendet“ ein, mit dem Tag, bis zu dem er bezahlt ist, als Ende (unter „Angaben korrigieren“ änderbar). Notiz und Rückfrage an Claude gehen wie bei jedem Befund.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
@@ -2404,6 +2413,22 @@ class PebsVersicherungenKarte extends HTMLElement {
         });
       }
       return this._dienst("befund_beantworten", daten);
+    }
+    if (a === "zahlung-laeuft") {
+      // Befund zur Zahlung: der Vertrag läuft weiter – gilt, bis wieder eine Zahlung kommt und danach eine ausbleibt
+      return this._sp.speichern(el, async () => {
+        this._letzterFehler = "";
+        return (await this._dienst("befund_beantworten", { befund_id: el.dataset.befund, antwort: "gewollt", notiz: "Läuft noch" })) || this._letzterFehler || false;
+      });
+    }
+    if (a === "zahlung-beendet") {
+      // fest als beendet eintragen (eigene Angabe), Ende = so weit ist er bezahlt
+      const daten = { vertrag_id: el.dataset.id, status: "beendet" };
+      if (el.dataset.ende) daten.ende = el.dataset.ende;
+      return this._sp.speichern(el, async () => {
+        this._letzterFehler = "";
+        return (await this._dienst("vertrag_speichern", daten)) || this._letzterFehler || false;
+      });
     }
     if (a === "zuordnen") {
       const sel = this.shadowRoot.querySelector(`select[data-dok="${CSS.escape(el.dataset.dok)}"]`);
@@ -3228,9 +3253,27 @@ class PebsVersicherungenKarte extends HTMLElement {
     const personen = (v.personen_namen || []).join(", ");
     const kopf = `<div class="v-kopf" data-aktion="aufklappen" data-id="${esc(v.id)}">
       <i class="kat" style="background:${this._katFarbe(v.kategorie)}"></i>
-      <div class="v-name"><b>${esc(v.name)}</b><span class="v-unter">${esc(v.versicherer || "")}${v.vermittler ? ` (über ${esc(v.vermittler)})` : ""}${v.nummer ? ` · Nr. ${esc(v.nummer)}` : ""}${personen ? ` · ${esc(personen)}` : ""}</span>${this._tarifZeile(v)}</div>
+      <div class="v-name"><b>${esc(v.name)}</b><span class="v-unter">${esc(v.versicherer || "")}${v.vermittler ? ` (über ${esc(v.vermittler)})` : ""}${v.nummer ? ` · Nr. ${esc(v.nummer)}` : ""}${personen ? ` · ${esc(personen)}` : ""}</span>${this._tarifZeile(v)}${this._zahlungZeile(v)}</div>
       <div class="v-rechts">${markiert ? this._schwere(markiert) : ""}${this._chipStatus(v.status)}<span class="v-betrag">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? `${eur(v.beitrag)} <small>${esc(v.zahlweise || "")}</small><br><small>${eur0(v.jahresbeitrag)}/Jahr</small>` : `<small>${v.hauptsparte === "drv" ? "über das Gehalt" : "Beitrag unbekannt"}</small>`}</span></div></div>`;
     return `<div class="vertrag ${offen ? "offen" : ""}" data-vertrag="${esc(v.id)}">${kopf}${offen ? this._vertragDetail(v, befunde) : ""}</div>`;
+  }
+
+  // In der Liste: kurz, wenn mit den Zahlungen etwas nicht stimmt („seit 01.07.2026 keine Zahlung“)
+  _zahlungZeile(v) {
+    const z = v.zahlung || {};
+    if (!ZAHLUNG_PROBLEM.includes(z.urteil) || z.laeuft_bestaetigt || !z.kurz) return "";
+    return `<span class="v-zahlung"><ha-icon icon="mdi:bank-remove"></ha-icon>${esc(z.kurz)}</span>`;
+  }
+
+  // Aufgeklappt: Einschätzung (seit wann keine Zahlung mehr, was daraus folgt) und die letzten Abbuchungen
+  _zahlungHtml(v) {
+    const z = v.zahlung || {};
+    const ab = v.abbuchungen || [];
+    if (!z.text && !ab.length) return "";
+    const marke = ZAHLUNG_MARKE[z.urteil];
+    const urteil = z.text ? `<div class="z-urteil ${marke ? marke[1] : ""}">${marke ? `<b>${esc(marke[0])}:</b> ` : ""}${esc(z.text)}</div>` : "";
+    const liste = ab.length ? `<div class="z-liste">${ab.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}${a.wie === "betrag" ? " <small>(über Versicherer und Betrag)</small>" : ""}`).join("<br>")}<br><small>laut Konto${ab.length > 6 ? `, ${ab.length} insgesamt` : ""}</small></div>` : "";
+    return urteil + liste;
   }
 
   _vertragDetail(v, befunde) {
@@ -3268,7 +3311,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ${werteZeilen}
       ${zeile("Stand der Werte", werte.stand ? datum(werte.stand) : "")}
       ${zeile("Status", v.hinweis_status ? esc(v.hinweis_status) : "")}
-      ${zeile("Abbuchungen", (v.abbuchungen || []).length ? `${v.abbuchungen.slice(-6).reverse().map((a) => `${datum(a.datum)}: ${eur(a.betrag)}`).join("<br>")}<br><small>laut Konto${v.abbuchungen.length > 6 ? `, ${v.abbuchungen.length} insgesamt` : ""}</small>` : "")}
+      ${zeile("Zahlungen", this._zahlungHtml(v))}
       ${zeile("Kontoauszug", v.abbuchung_hinweis ? esc(v.abbuchung_hinweis) : "")}
       ${zeile("Vermutlich", v.vermutlich_zu ? `<a data-aktion="zu-vertrag" data-id="${esc(v.vermutlich_zu)}">${esc(this._vertragName(v.vermutlich_zu))}</a> <button class="knopf flach" data-aktion="antrag-zuordnen" data-id="${esc(v.id)}" data-ziel="${esc(v.vermutlich_zu)}">Dokumente dort zuordnen</button>` : "")}
       ${zeile("Notiz", esc(v.notiz || ""))}
@@ -3297,6 +3340,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       v.kuenftig ? `Künftiger Beitrag: ${eur(v.kuenftig.jahresbeitrag)}/Jahr ab ${datum(v.kuenftig.datum)}` : "",
       v.hinweis_status ? `Status: ${v.hinweis_status}` : "",
       v.abbuchung_hinweis ? `Kontoauszug: ${v.abbuchung_hinweis}` : "",
+      v.zahlung?.text ? `Zahlungen: ${v.zahlung.text}` : "",
       befunde.length ? `Befunde: ${befunde.map((b) => b.titel).join("; ")}` : "",
     ].filter(Boolean).join("\n");
     const wg = PebsWeitergeben.knoepfe(this, { id: `vertrag:${v.id}`, titel: `Vertrag: ${v.name}`, text: wgText, quelle: HERKUNFT, tags: ["Versicherungen"] });
@@ -3487,12 +3531,31 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   // ------------------------------------------------------------------ Tab: Prüfung
 
+  // Text zur Antwort auf einen Befund (beim Befund zur Zahlung heißt „gewollt“ „Läuft noch“)
+  _antwortName(b, art) {
+    if (b.regel === "zahlung" && art === "gewollt") return "Läuft noch";
+    return { gewollt: "Ist so gewollt", geaendert: "Geändert", notiz: "Notiz" }[art] || art;
+  }
+
+  // Antwort-Knöpfe: allgemein „Ist so gewollt“/„Habe ich geändert“, beim Befund zur Zahlung „Läuft noch“/„Ist beendet“
+  _antwortKnoepfe(b) {
+    const a = b.antwort;
+    if (a && a.art !== "notiz") return `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`;
+    const za = b.regel === "zahlung" && b.aktionen && b.aktionen.laeuft ? b.aktionen : null;
+    if (za) {
+      const ende = za.beendet?.ende || "";
+      return `<button class="knopf flach" data-aktion="zahlung-laeuft" data-befund="${esc(b.id)}" title="Der Vertrag läuft weiter – z. B. von einem anderen Konto bezahlt">Läuft noch</button>`
+        + `<button class="knopf flach" data-aktion="zahlung-beendet" data-id="${esc((b.vertraege || [])[0] || "")}" data-ende="${esc(ende)}" title="Status „beendet“${ende ? `, Ende ${datum(ende)}` : ""} beim Vertrag eintragen">Ist beendet${ende ? ` (zum ${datum(ende)})` : ""}</button>`;
+    }
+    return `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="gewollt">Ist so gewollt</button><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="geaendert">Habe ich geändert</button>`;
+  }
+
   _befund(b, kompakt = false) {
     const a = b.antwort;
     const vertraege = (b.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
-    const antwortText = a ? `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc({ gewollt: "Ist so gewollt", geaendert: "Geändert", notiz: "Notiz" }[a.art] || a.art)} am ${datum(a.zeit)}${a.notiz ? `: ${esc(a.notiz)}` : ""}</div>` : "";
+    const antwortText = a ? `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc(this._antwortName(b, a.art))} am ${datum(a.zeit)}${a.notiz && a.notiz !== this._antwortName(b, a.art) ? `: ${esc(a.notiz)}` : ""}</div>` : "";
     const knoepfe = `<div class="knoepfe klein">
-      ${!a || a.art === "notiz" ? `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="gewollt">Ist so gewollt</button><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="geaendert">Habe ich geändert</button>` : `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`}
+      ${this._antwortKnoepfe(b)}
       <details class="notiz"><summary>Notiz</summary><textarea data-notiz="${esc(b.id)}" rows="2">${esc(a?.notiz || "")}</textarea><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="notiz">Notiz speichern</button></details>
       ${this._frageDetails({ art: "befund", id: b.id })}</div>`;
     const ziel = this._zielBefund?.id === b.id && Date.now() < this._zielBefund.bis;
@@ -3521,7 +3584,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     ].filter(Boolean).join(" · ");
     const vertraege = (b.vertraege || []).map((id) => this._vertragName(id)).filter(Boolean);
     const a = b.antwort;
-    const antwort = a ? `Deine Antwort: ${{ gewollt: "Ist so gewollt", geaendert: "Geändert", notiz: "Notiz" }[a.art] || a.art} am ${datum(a.zeit)}${a.notiz ? ` – ${a.notiz}` : ""}` : "";
+    const antwort = a ? `Deine Antwort: ${this._antwortName(b, a.art)} am ${datum(a.zeit)}${a.notiz && a.notiz !== this._antwortName(b, a.art) ? ` – ${a.notiz}` : ""}` : "";
     const text = [zahlen, b.text, b.tipp ? `Tipp: ${b.tipp}` : "", vertraege.length ? `Vertrag: ${vertraege.join(", ")}` : "", this._quellenZeilen(b.quellen), antwort]
       .filter(Boolean).join("\n\n");
     return PebsWeitergeben.knoepfe(this, { id: `befund:${b.id}`, titel: `${SCHWERE_TEXT[b.schwere] || "Hinweis"}: ${b.titel}`, aufgabe: b.titel, text, quelle: HERKUNFT, tags: ["Versicherungen"] });
@@ -4150,6 +4213,11 @@ class PebsVersicherungenKarte extends HTMLElement {
       .f-inhalt { flex: 1; min-width: 0; }
       .v-tarife { display: flex; gap: 4px; align-items: flex-start; font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
       .v-tarife ha-icon { --mdc-icon-size: 14px; flex: none; margin-top: 1px; }
+      .v-zahlung { display: flex; gap: 4px; align-items: center; font-size: 12px; color: ${STATUS_FARBE.mittel}; margin-top: 2px; }
+      .v-zahlung ha-icon { --mdc-icon-size: 14px; flex: none; }
+      .z-urteil { padding-left: 8px; border-left: 3px solid var(--rand); margin-bottom: 4px; }
+      .z-urteil.z-gut { border-left-color: ${STATUS_FARBE.gut}; } .z-urteil.z-warn { border-left-color: ${STATUS_FARBE.mittel}; } .z-urteil.z-info { border-left-color: ${STATUS_FARBE.info}; }
+      .z-liste { color: var(--ink2); }
       .vp-liste { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 12px; }
       .vp { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--rand); border-radius: 10px; padding: 8px 10px; font-size: 13px; }
       .vp-bild { width: 32px; height: 32px; border-radius: 50%; flex: none; object-fit: cover; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ink2) 12%, transparent); color: var(--ink2); }

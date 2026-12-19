@@ -46,6 +46,14 @@ FSA_REGELN = ("fsa_", "steuer_fsa")
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 HINWEIS = ("Sachliche Auskunft mit Quellen – keine Versicherungs-, Anlage- oder Steuerberatung. Claude ändert nichts "
            "selbst; Änderungen nur als Vorschlag, der in der Karte mit einem Tipp übernommen wird (oder nicht).")
+# Bei jeder Rückfrage mit Vertrag: immer auch prüfen, seit wann keine Zahlung mehr kam (Wunsch des Nutzers)
+ZAHLUNGEN_PRUEFEN = (
+    "Bei jedem Vertrag immer auch prüfen, seit wann keine Zahlung mehr kam: vertraege[].zahlung (letzte, betrag, "
+    "bezahlt_bis, faellig, verpasst, urteil, indizien, text) bzw. vertraege[].zahlung in der Übersicht. Fehlt eine "
+    "Zahlung oder gab es nie eine, mit kontoauszug_suchen nachsehen (Vertragsnummer, frühere Nummern, Versicherer) "
+    "und nach eigenem Ermessen beurteilen, ob der Vertrag abgelaufen ist – dann in der Antwort sagen, seit wann keine "
+    "Zahlung mehr kam, und mit Beleg vorschlagen: {\"art\": \"vertrag\", \"felder\": {\"status\": \"beendet\", "
+    "\"ende\": \"<bezahlt bis>\"}}. Läuft er unter neuer Nummer weiter, den Nachfolger nennen.")
 
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
 _LANGE_ZIFFERN = re.compile(r"(?:\d[ -]?){15,}")
@@ -562,7 +570,7 @@ _VERTRAG_FELDER = (
     "teile_alt", "bausteine", "umfang", "sb", "summe", "wohnflaeche", "werte", "fonds", "arbeitgeber", "beginn",
     "ablauf", "ende", "hauptfaelligkeit", "naechste_faelligkeit", "kuendigen_bis", "kuendigung_monate",
     "mindestlaufzeit", "sonderkuendigung", "ratenzuschlag", "bank", "zins", "guthaben", "notiz", "vorgaenger",
-    "nachfolger", "vermutlich_zu", "abbuchung_hinweis", "hinweis_status", "zuletzt_gesehen",
+    "nachfolger", "vermutlich_zu", "abbuchung_hinweis", "hinweis_status", "zuletzt_gesehen", "zahlung",
 )
 _KURZ_FELDER = ("id", "name", "versicherer", "nummer", "kategorie", "status", "beitrag", "zahlweise", "jahresbeitrag",
                 "personen_namen", "objekt", "beginn", "ablauf", "ende", "naechste_faelligkeit", "kuendigen_bis")
@@ -606,6 +614,9 @@ def vertrag_kontext(v: dict[str, Any]) -> dict[str, Any]:
 def vertrag_kurz(v: dict[str, Any]) -> dict[str, Any]:
     k = {f: v[f] for f in _KURZ_FELDER if not _leer(v.get(f))}
     k["sparten"] = [wissen.sparte_name(s) for s in v.get("sparten") or []]
+    z = v.get("zahlung") or {}
+    if z.get("kurz"):
+        k["zahlung"] = f"{z['kurz']} ({z.get('urteil')})"
     if v.get("befunde"):
         k["befunde"] = list(v["befunde"])
     return k

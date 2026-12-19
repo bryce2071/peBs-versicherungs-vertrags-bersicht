@@ -485,7 +485,8 @@ class Rueckfragen:
         antwort: dict[str, Any] = {
             "heute": jetzt.date().isoformat(), "jetzt": iso(jetzt),
             "wochentag": rueckfragen.WOCHENTAGE[jetzt.weekday()], "anzahl_offen": len(faellig),
-            "hinweis": rueckfragen.HINWEIS, "auftraege": [], "fehler": [],
+            "hinweis": rueckfragen.HINWEIS, "zahlungen_pruefen": rueckfragen.ZAHLUNGEN_PRUEFEN, "auftraege": [],
+            "fehler": [],
         }
         if not faellig:
             return antwort

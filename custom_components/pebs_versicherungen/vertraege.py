@@ -25,7 +25,7 @@ import unicodedata
 from collections import Counter
 from typing import Any
 
-from . import konto, wissen
+from . import konto, wissen, zahlungen
 from .auslesen import _aehnlich, geschwister, gleiche_person, jahresbeitrag, nummer_norm, nummern_im_titel
 
 # Felder, die eine Eingabe überschreiben darf
@@ -135,10 +135,13 @@ def _gruppen_schluessel(f: dict[str, Any], beleg: dict[str, Any]) -> str:
 # ---------------------------------------------------------------- Hauptfunktion
 
 def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | None = None,
-                    heute: str | None = None, auszuege: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                    heute: str | None = None, auszuege: list[dict[str, Any]] | None = None,
+                    antworten: dict[str, Any] | None = None) -> dict[str, Any]:
     """Belege → Verträge. ``belege`` = [{quelle, id, titel, datum, art, versicherer, vertraege, url}].
 
-    ``auszuege`` = Kontoauszüge [{zeitraum: {von, bis}, abbuchungen: [...]}] – zeigen, welche Verträge abgebucht werden.
+    ``auszuege`` = Kontoauszüge [{zeitraum: {von, bis}, abbuchungen: [...]}] – zeigen, welche Verträge abgebucht werden
+    und seit wann einer nicht mehr bezahlt wird. ``antworten`` = Antworten auf Befunde („Läuft noch“ beim Befund
+    zur Zahlung hält den Status).
     """
     heute = _heute(heute)
     eingaben = eingaben or {}
@@ -199,6 +202,8 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
             _eingabe_anwenden(v, aenderung[v["id"]], heute)
     # Abbuchungen laut Kontoauszug – auch, ob von doppelten Verträgen der ältere noch abgebucht wird
     kontostand = konto.zuordnen(vertraege, auszuege or [])
+    # seit wann keine Zahlung mehr – vor _abgeleitet, weil der Status Beitragssummen und Fristen bestimmt
+    zahlungen.beurteilen(vertraege, kontostand, antworten)
     for v in vertraege:
         _abgeleitet(v, heute)  # ergänzt auch Tarife, die nur die Übersicht nennt
         for d in v["dokumente"]:
@@ -208,6 +213,7 @@ def zusammenfuehren(belege: list[dict[str, Any]], eingaben: dict[str, Any] | Non
     _bedingungen_verknuepfen(vertraege, belege)
     _namen_eindeutig(vertraege)
     konto.hinweise(vertraege)
+    zahlungen.texte(vertraege)
     _unbestaetigte_zuordnen(vertraege)
     vertraege.sort(key=_sortierung)
     return {"vertraege": vertraege, "dokumente": sorted(dokumente.values(), key=lambda d: str(d.get("datum") or ""),
@@ -793,6 +799,7 @@ def _uebersicht_abgleichen(vertraege: list[dict[str, Any]], belege: list[dict[st
                 v["status"] = "unklar"
                 v["hinweis_status"] = (f"Nicht in der Übersicht von {vers} vom {datum} – vermutlich beendet oder "
                                        "umgestellt.")
+                v["nicht_in_uebersicht"] = {"versicherer": vers, "datum": datum}
 
 
 def _nachfolger_verknuepfen(vertraege: list[dict[str, Any]]) -> None:

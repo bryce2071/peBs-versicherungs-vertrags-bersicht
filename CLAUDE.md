@@ -24,6 +24,14 @@
 ## Aufbau
 
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `auslesen.py` (Dokumenttext → Fakten), `vertraege.py` (Belege → Verträge mit Preisverlauf), `pruefung.py` (Befunde), `steuern.py`, `krypto.py`, `diagramme.py`, `wissen.py` (Richtwerte und Quellen mit Stand), `rueckfragen.py` (Rückfragen an Claude: Zeitpunkte, Start-Entscheidung, Antworten prüfen, Zusammenhang für die Aufgabe).
+- Zahlungen ab 1.23.0: `konto.py` ordnet Abbuchungen zu (Vertragsnummer; „bisher: alte Nummer“ und Vorgänger/Nachfolger →
+  der neuere; ohne Nummer nur Versicherer + genau passender Beitrag bei genau einem Vertrag, `wie: "betrag"`).
+  `zahlungen.py` beurteilt je Vertrag, seit wann keine Zahlung mehr kam (`v["zahlung"]`: letzte, bezahlt_bis, faellig,
+  verpasst, urteil, indizien, text) und setzt bei „vermutlich beendet“ den Status (sicher → beendet, sonst unklar) –
+  nie gegen eine eigene Angabe oder ein „Läuft noch“ (Antwort `gewollt` auf den Befund `zahlung:<id>:<letzte>`).
+  `beurteilen` läuft in `vertraege.zusammenfuehren` vor `_abgeleitet`, `texte` nach dem Benennen. Wunsch des Nutzers:
+  bei Verträgen immer auch prüfen, wie lange es keine Zahlung mehr gab – auch Claude bekommt das mit
+  (`rueckfragen.ZAHLUNGEN_PRUEFEN` in `offene_auftraege`).
 - Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Dienste), `auftraege.py` (Rückfragen: Dienste, Zeitplan, Sofort-Start über `pebs_assistent.claude_starten`/`claude_status`, bei älteren Assistenten `sofort_test`; getestet mit den Attrappen in `tests/ha_attrappe.py`), `quellen.py` (Paperless, WebDAV, IMAP), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, Karte in `frontend/`.
 - Drive-Ordner ab 1.21.0 zentral: `ablageorte.py` (gleiche Datei in peBs Kontoauszüge, Krankenkassenleistungen und
   Strom & Wasser – dort mitziehen) fragt `pebs_ordnerstruktur.ablageorte` nach den Ordnern der Themen in

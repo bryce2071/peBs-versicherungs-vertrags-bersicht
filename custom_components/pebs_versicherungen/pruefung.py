@@ -11,7 +11,7 @@ import datetime
 import re
 from typing import Any
 
-from . import wissen
+from . import wissen, zahlungen
 
 SCHWERE = ("hoch", "mittel", "info")
 _RISIKO_KATEGORIEN = {"haus", "haftung", "fahrzeug", "existenz"}
@@ -503,6 +503,67 @@ def _steuer(steuern: dict[str, Any] | None, heute: str) -> list[dict]:
     return aus
 
 
+def _zahlung_befund(v: dict[str, Any]) -> bool:
+    """Gibt es zu diesem Vertrag einen Befund „Zahlung“ (dann fragt die Prüfung nicht zusätzlich nach dem Status)?"""
+    z = v.get("zahlung") or {}
+    return z.get("urteil") in zahlungen.MIT_BEFUND and not v.get("ausgeblendet") and (
+        z["urteil"] == "weiter_bezahlt" or "status" not in (v.get("eingabe") or {}))
+
+
+def _zahlung(vs: list[dict], heute: str) -> list[dict]:
+    """Seit wann keine Zahlung mehr – und was daraus folgt (Urteil aus ``zahlungen.py``)."""
+    aus = []
+    namen = {v["id"]: v.get("name") or "" for v in vs}
+    for v in vs:
+        if not _zahlung_befund(v):
+            continue
+        z = v["zahlung"]
+        u = z["urteil"]
+        name = v.get("name") or "Vertrag"
+        letzte = z.get("letzte")
+        risiko = v.get("art") == "versicherung" and v.get("kategorie") in _RISIKO_KATEGORIEN
+        nf = zahlungen.nachfolger(z)
+        if u == "vermutlich_beendet":
+            if nf:
+                titel = (f"{name}: umgestellt – weiter bezahlt wird „{namen.get(nf['vertrag']) or 'der Nachfolger'}“, "
+                         f"dieser zuletzt am {_datum(letzte)}")
+            elif letzte:
+                titel = f"{name}: vermutlich abgelaufen – letzte Zahlung am {_datum(letzte)}"
+            else:
+                titel = f"{name}: vermutlich beendet – keine Zahlung, kein neues Dokument"
+            schwere = "mittel"
+            bis = _datum(z["bezahlt_bis"]) if z.get("bezahlt_bis") else ""
+            if nf:
+                tipp = ("Stimmt das, „Ist beendet“ antippen – dann gilt dieser Eintrag fest als beendet"
+                        + (f" (Ende {bis})" if bis else "")
+                        + f"; weiter läuft „{namen.get(nf['vertrag']) or 'der Nachfolger'}“.")
+            else:
+                tipp = ("Stimmt das, „Ist beendet“ antippen – dann gilt er fest als beendet"
+                        + (f" (Ende {bis}, so weit ist er bezahlt)" if bis else "")
+                        + ". Läuft er doch weiter (anderes Konto, neue Nummer, über den Arbeitgeber), „Läuft noch“ – "
+                        "dann zählt er wieder mit, bis erneut eine Zahlung ausbleibt.")
+        elif u == "ausgeblieben":
+            titel = f"{name}: Zahlung fehlt seit {_datum((z.get('faellig') or [None])[0])}"
+            schwere = "hoch" if risiko else "mittel"
+            tipp = ("Im Konto bzw. beim Versicherer nachsehen. Läuft er weiter, „Läuft noch“ antippen; ist er vorbei, "
+                    "„Ist beendet“.")
+        elif u == "nicht_gefunden":
+            titel = f"{name}: keine Zahlung in den Kontoauszügen"
+            schwere = "info"
+            tipp = ("Wird er von einem anderen Konto oder über das Gehalt bezahlt, „Läuft noch“ antippen; ist er "
+                    "vorbei, „Ist beendet“.")
+        else:  # weiter_bezahlt
+            titel = f"{name}: als {v.get('status')} geführt, aber noch bezahlt"
+            schwere = "mittel"
+            tipp = ("Beim Versicherer klären, wofür noch abgebucht wird – eine SEPA-Lastschrift lässt sich 8 Wochen "
+                    "lang ohne Angabe von Gründen zurückgeben. Läuft er doch, unter „Angaben korrigieren“ den Status "
+                    "ändern.")
+        aktionen = {} if u == "weiter_bezahlt" else {"laeuft": True, "beendet": {"ende": z.get("bezahlt_bis")}}
+        aus.append(_befund("zahlung", z["befund"].split(":", 1)[1], schwere, titel, z.get("text") or "", tipp, [v],
+                           frist=None, aktionen=aktionen, urteil=u, status_auto=z.get("status_auto")))
+    return aus
+
+
 def _daten(vs: list[dict], heute: str) -> list[dict]:
     aus = []
     for v in vs:
@@ -514,7 +575,9 @@ def _daten(vs: list[dict], heute: str) -> list[dict]:
                                "Wurde daraus ein Vertrag, das Dokument dem Vertrag zuordnen oder den Status setzen; "
                                "sonst das Dokument ignorieren.", [v]))
             continue
-        if v.get("status") == "unklar":
+        if v.get("status") == "unklar" and _zahlung_befund(v):
+            pass  # der Befund zur Zahlung fragt schon danach
+        elif v.get("status") == "unklar":
             aus.append(_befund("daten_status", v["id"], "info", f"{v['name']}: läuft der Vertrag noch?",
                                v.get("hinweis_status") or "Für diesen Vertrag gibt es eine Kündigung bzw. kein "
                                "aktuelles Dokument.", "Status in der Karte setzen (aktiv/beendet).", [v]))
@@ -559,7 +622,7 @@ def pruefen(vertraege: list[dict[str, Any]], haushalt: dict[str, Any] | None = N
     heute = heute or datetime.date.today().isoformat()
     haushalt = haushalt or {}
     befunde: list[dict] = []
-    for regel in (_doppelte_kfz, _doppelte_sparten, _verzichtbar, _preis, _zahlweise, _vorsorge, _daten):
+    for regel in (_doppelte_kfz, _doppelte_sparten, _verzichtbar, _preis, _zahlweise, _vorsorge, _zahlung, _daten):
         befunde += regel(vertraege, heute)
     befunde += _teuer(vertraege, heute, haushalt)
     befunde += _wohnen(vertraege, heute, haushalt)
