@@ -122,7 +122,7 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   lesend. Die Antwort steht beim Befund, Vertrag, Dokument, Eintrag, bei der Frist bzw. der Aufgabe, mit Quellen und Vorschlägen (Befund beantworten,
   Vertragsangaben ändern, Dokument zuordnen), die man mit einem Tipp übernimmt. Neue Antworten zählt der Tab
   „Prüfung“. Die Ergänzung für die Claude-Aufgabe steht in [docs/rueckfragen-vorlage.md](docs/rueckfragen-vorlage.md).
-- **Claude antworten (ab 1.25):** Unter der letzten Antwort von Claude zu einem Befund, Vertrag, Dokument oder Thema
+- **Claude antworten (ab 1.26):** Unter der letzten Antwort von Claude zu einem Befund, Vertrag, Dokument oder Thema
   steht „Antworten“ – das Feld öffnet sich direkt darunter, auch oben im Kasten „Rückfragen an Claude“. Die Antwort geht
   als neue Rückfrage zum selben Thema; Claude bekommt dabei die letzten Fragen und Antworten dazu (`frueher`).
 - **Antwort weitergeben:** Unter jeder Antwort **Kopieren** (nur die Antwort – auch ohne HTTPS), **Teilen** (Frage,
