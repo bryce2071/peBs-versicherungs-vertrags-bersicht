@@ -2174,6 +2174,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     // Rückfragen: angefangene Texte und Zeitpunkte je Bezug, aufgeklappte Formulare, neue Antworten
     this._entwurf = {};
     this._frageAuf = new Set();
+    this._antwortAuf = new Set(); // „Ort|Rückfrage“, unter denen das Feld „Antworten“ offen ist
     this._neuGezeigt = new Set();
     this._zuLesen = new Set();
     this._gelesenGesendet = new Set();
@@ -2488,6 +2489,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "<b>Ordner in Synology Drive (neu in 1.21):</b> Welche Ordner gelesen werden, sagt peBs Ordnerstruktur – Versicherungen, Finanzen, Steuern, Verträge und Rente aus ihrer angelegten Struktur, in allen Bereichen (z. B. „Meine Dateien“ und ein gemeinsamer Ordner). Hat ein Bereich noch keine Struktur (etwa ein gemeinsamer Ordner vor dem Aufräumen), nennt peBs Ordnerstruktur dort die vorhandenen Ordner, die zu diesen Themen passen; Ordner mit unklarem Inhalt bleiben außen vor. Benennst oder verschiebst du dort einen Ordner der Struktur, liest diese Integration von selbst den neuen. Eigene Ordner aus den Einstellungen kommen dazu; ohne peBs Ordnerstruktur sucht sie wie bisher selbst nach passenden Namen. Unter „Dokumente“ steht bei jedem Ordner, woher er kommt – und welche eingetragenen Ordner es nicht mehr gibt.",
       "Rückfragen an Claude beantwortet die geplante Claude-Aufgabe des peBs Assistenten, nur lesend. Fragen kannst du zu einem Befund, einem Vertrag, einem Dokument (Claude liest es dafür), einem Eintrag unter „Wissen“, einer Frist, einer Aufgabe für die Steuererklärung, zu den Freistellungsaufträgen, allen Dokumenten, dem Wissen, allen Fristen, der Steuererklärung oder allgemein. Vorschläge aus der Antwort übernimmst du mit einem Tipp.",
+      "<b>Claude antworten (neu in 1.25):</b> Unter der letzten Antwort von Claude zu einem Befund, Vertrag, Dokument oder Thema steht <b>Antworten</b>. Das Feld öffnet sich genau dort – auch oben im Kasten „Rückfragen an Claude“ –, ohne irgendwo anders hinzuspringen. Deine Antwort geht als neue Rückfrage zum selben Thema, und Claude sieht dabei die Frage und seine Antwort davor.",
       "<b>Weitergeben:</b> Unter jeder Einschätzung – jedem Befund, jedem Prüfpunkt und jeder Möglichkeit bei den Freistellungsaufträgen, jeder Steuer-Aufgabe, den Eckdaten eines aufgeklappten Vertrags, der Krypto-Steuerlage, jedem Dokument (Titel, Datum, Verträge, Link), jedem Eintrag unter „Wissen“ (Text mit Quelle) und jeder Frist (als Aufgabe gleich mit ihrem Datum) – und unter jeder Antwort von Claude stehen <b>Kopieren</b>, <b>Teilen</b> (an eine App, z. B. WhatsApp oder E-Mail) und <b>Als Aufgabe</b> (in peBs Familienaufgaben). Einzelheiten unter „So funktioniert's“ im Tab Prüfung.",
       "<b>Versicherte Personen:</b> Aufgeklappt steht über den Tarifen, wer versichert ist – mit Geburtsdatum und Alter, den eigenen Tarifen (bei Kranken- und Pflegezusatz aus dem Nachtrag der jeweiligen Person) und wer Versicherungsnehmer ist, dazu das Dokument mit Datum. Erkannt wird „Versicherte Person: …“ in Police, Nachtrag oder Beitragsrechnung; Personen aus Home Assistant werden über den Vornamen verknüpft (mit ihrem Bild). Stimmt etwas nicht, unter „Angaben korrigieren“ die Personen ändern.",
       "<b>Tarife:</b> Jeder Vertrag nennt seine Tarife – in der Liste unter dem Namen, aufgeklappt mit allem, was versichert ist (Gefahren, Bausteine ✓/✗, Leistungen, Selbstbeteiligung). „Originalbeschreibung“ zeigt den Wortlaut aus dem Dokument: Abschnitt aus Police oder Nachtrag, beigefügte Leistungsübersicht, bei Kfz das Kapitel der AKB (meist aus dem Antrag). Der Text wird dafür aus Paperless bzw. Drive geholt und nicht gespeichert.",
@@ -2529,7 +2531,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "<b>Dazu in anderen Integrationen (neu in 1.25):</b> Die zugeklappte Zeile unter einem Befund zeigt, was deine anderen peBs-Integrationen zu seinen Verträgen wissen (Abbuchungen, Hinweise, Dokumente, Claude-Fragen, Aufgaben). Eine Antwort hier gilt über die Zentrale im peBs Assistenten auch dort, wo dieselbe Sache steht – und umgekehrt („Erledigt in … am …“).",
         "<b>Befunde zur Zahlung (neu in 1.23):</b> „vermutlich abgelaufen – letzte Zahlung am …“, „umgestellt – weiter bezahlt wird …“, „Zahlung fehlt seit …“ (bei Haus-, Haftpflicht-, Fahrzeug- und Existenzschutz als Wichtig, weil ohne Beitrag der Schutz entfallen kann), „keine Zahlung in den Kontoauszügen“ oder „als beendet geführt, aber noch bezahlt“. Dort stehen statt „Ist so gewollt“ die Knöpfe <b>Läuft noch</b> – der Vertrag zählt weiter wie laufend, bis wieder eine Zahlung kommt und danach erneut eine ausbleibt – und <b>Ist beendet</b>: trägt beim Vertrag den Status „beendet“ ein, mit dem Tag, bis zu dem er bezahlt ist, als Ende (unter „Angaben korrigieren“ änderbar). Notiz und Rückfrage an Claude gehen wie bei jedem Befund.",
         "<b>Bezahlt, aber kein Vertrag (neu in 1.24):</b> Zahlungen an Versicherer, Bausparkassen oder Vorsorge, die noch laufen, aber zu keinem bekannten Vertrag gehören – je Nummer im Verwendungszweck ein Befund (zwei und mehr Zahlungen: Mittel, bisher eine: Info). <b>Dokument hochladen</b> springt in peBs Assistent: oben steht, wofür hochgeladen wird, das Dokument geht direkt an Versicherungen & Verträge, „Zurück zu Versicherungen & Verträge“ bringt dich hierher zurück. Ist der Vertrag danach bekannt, verschwindet der Befund von selbst. <b>Nicht aufnehmen</b> blendet ihn als beantwortet aus – etwa für eine Mitgliedschaft, die keine Versicherung ist.",
-        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
+        "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab. Unter der letzten Antwort steht <b>Antworten</b> (neu in 1.25): Das Feld öffnet sich direkt darunter, und Claude sieht beim Antworten seine Antwort davor.",
         "Befunde zu Freistellungsaufträgen (Kapitalertragsteuer einbehalten, Aufträge über dem Pauschbetrag, fast aufgebraucht …) stehen auch im Tab Freistellungsaufträge – dort mit den Zahlen je Bank, dem Vorschlag und dem, was sich zurückholen lässt. Beantwortet ist beantwortet, egal wo.",
         "<b>Kopieren</b> (unter jeder Antwort) legt nur die Antwort in die Zwischenablage – auch ohne HTTPS, also über die lokale Adresse oder das VPN.",
         "<b>Teilen</b> schickt Frage, Antwort und Quellen mit Betreff „Rückfrage an Claude: …“ an eine App (WhatsApp, E-Mail, Notizen …). In der Android-App von Home Assistant erscheint die Auswahl „Teilen mit …“ – dort <b>„Nur einmal“</b> wählen, sonst geht es künftig ohne Auswahl immer an dieselbe App. Im Browser mit HTTPS kommt die Teilen-Funktion des Systems, ohne HTTPS wird kopiert.",
@@ -2734,6 +2736,19 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (a === "ertrag-loeschen") return this._dienst("ertrag_speichern", { bank: el.dataset.bank, jahr: Number(el.dataset.jahr), ...(el.dataset.fuer ? { fuer: el.dataset.fuer } : {}) });
     if (a === "kauf-loeschen") return this._dienst("krypto_kauf_speichern", { loeschen: el.dataset.ref });
     if (a === "fragen") return this._fragen(el);
+    if (a === "antworten") {
+      const id = el.dataset.auftrag;
+      const platz = el.dataset.ort || "";
+      const sk = `${platz}|${id}`;
+      if (this._antwortAuf.has(sk)) this._antwortAuf.delete(sk); else this._antwortAuf.add(sk);
+      this._render();
+      const feld = this.shadowRoot.querySelector(`textarea[data-frage="${CSS.escape(`antwort:${platz}:${id}`)}"]`);
+      if (feld && typeof feld.focus === "function") {
+        feld.focus({ preventScroll: true });
+        PebsPosition.zeigen((feld.closest && feld.closest(".antwort-form")) || feld, { ganz: true });
+      }
+      return undefined;
+    }
     if (["antwort-kopieren", "antwort-teilen", "als-aufgabe"].includes(a)) {
       const x = this._auftraege().find((y) => y.id === el.dataset.auftrag);
       if (!x?.antwort) return undefined;
@@ -2816,7 +2831,9 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   async _fragen(el) {
     const bezug = { art: el.dataset.art || "allgemein", id: el.dataset.id || "" };
-    const k = this._bezugKey(bezug);
+    const auf = el.dataset.auf || ""; // Antwort auf eine Antwort von Claude: eigenes Feld direkt darunter
+    const platz = el.dataset.ort || "";
+    const k = auf ? `antwort:${platz}:${auf}` : this._bezugKey(bezug);
     const text = (this.shadowRoot.querySelector(`textarea[data-frage="${CSS.escape(k)}"]`)?.value || "").trim();
     const wahl = this.shadowRoot.querySelector(`select[data-wann="${CSS.escape(k)}"]`)?.value || "sofort";
     if (!text) { this._meldung("Bitte eine Frage oder einen Auftrag eingeben."); return; }
@@ -2836,6 +2853,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (!r) return;
     delete this._entwurf[k];
     this._frageAuf.delete(k);
+    if (auf) this._antwortAuf.delete(`${platz}|${auf}`);
     this.shadowRoot.activeElement?.blur?.(); // sonst wartet das Neuzeichnen auf das Verlassen des Textfelds
     this._meldung(r.hinweis || "Gesendet.");
     await this._laden();
@@ -2938,9 +2956,38 @@ class PebsVersicherungenKarte extends HTMLElement {
       const aufgaben = (x.aufgaben || []).map((t) => `<div class="klein a-aufgabe"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(this._faLink(t.id))}" data-aktion="aufgabe-oeffnen" data-id="${esc(t.id)}" title="In peBs Familienaufgaben öffnen">${esc(t.titel || "öffnen")}</a></span></div>`).join("");
       html += `<div class="a-antwort"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="antwort-text">${mehrzeilig(x.antwort)}</div>${quellen ? `<div class="quellen">Quellen: ${quellen}</div>` : ""}${vorschlaege}${aufgaben}</div></div>`;
     }
-    const weitergeben = x.antwort ? this._antwortKnoepfe(x) : "";
-    html += `<div class="knoepfe klein">${weitergeben}<button class="knopf flach ${offen ? "" : "rot"}${weitergeben ? " rechts" : ""}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div></div>`;
+    // dieselbe Rückfrage kann oben im Kasten und beim Vertrag, Dokument … stehen: das Feld nur dort, wo getippt wurde
+    const platz = mitBezug ? "oben" : this._tab || "liste";
+    const auf = this._antwortAuf.has(`${platz}|${x.id}`);
+    const antworten = this._antwortenMoeglich(x)
+      ? `<button class="knopf flach${auf ? " aktiv" : ""}" data-aktion="antworten" data-auftrag="${esc(x.id)}" data-ort="${esc(platz)}" title="Claude direkt hier antworten – Claude sieht dabei die Frage und seine Antwort davor"><ha-icon icon="mdi:reply-outline"></ha-icon><span>Antworten</span></button>`
+      : "";
+    const weitergeben = antworten + (x.antwort ? this._antwortKnoepfe(x) : "");
+    html += `<div class="knoepfe klein">${weitergeben}<button class="knopf flach ${offen ? "" : "rot"}${weitergeben ? " rechts" : ""}" data-aktion="${offen ? "auftrag-abbrechen" : "auftrag-entfernen"}" data-auftrag="${esc(x.id)}">${offen ? "Abbrechen" : "Entfernen"}</button></div>${antworten && auf ? this._antwortFormHtml(x, platz) : ""}</div>`;
     return html;
+  }
+
+  // „Antworten“ nur unter der letzten Rückfrage zum selben Bezug, wenn sie beantwortet ist – kommt danach schon eine
+  // neue, wartet man auf deren Antwort. Ohne Rückfragen (peBs Assistent fehlt) gibt es den Knopf nicht.
+  _antwortenMoeglich(x) {
+    if (!this._d?.rueckfragen || x.status !== "beantwortet" || !x.antwort) return false;
+    const liste = this._auftraegeFuer(x.bezug || { art: "allgemein" });
+    return liste.length > 0 && liste[liste.length - 1].id === x.id;
+  }
+
+  // Feld für die Antwort direkt unter der Antwort von Claude: geht als neue Rückfrage zum selben Bezug – Claude
+  // bekommt dabei die letzten Fragen und Antworten dazu (früher) und sieht so, worauf du antwortest.
+  _antwortFormHtml(x, platz) {
+    const k = `antwort:${platz}:${x.id}`;
+    const entwurf = this._entwurf[k] || {};
+    const opt = this._wannOptionen();
+    const wahl = opt.some(([w]) => w === entwurf.wann) ? entwurf.wann : "sofort";
+    const b = x.bezug || { art: "allgemein", id: "" };
+    return `<div class="frage-form antwort-form"><textarea data-frage="${esc(k)}" rows="2" placeholder="Deine Antwort – z. B. „Passt so, ist für mich in Ordnung“ oder eine Nachfrage">${esc(entwurf.text || "")}</textarea>
+      <div class="frage-zeile"><select data-wann="${esc(k)}">${opt.map(([w, n]) => `<option value="${w}" ${w === wahl ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <button class="knopf" data-aktion="fragen" data-art="${esc(b.art || "allgemein")}" data-id="${esc(b.id || "")}" data-auf="${esc(x.id)}" data-ort="${esc(platz)}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button>
+      <button class="knopf flach" data-aktion="antworten" data-auftrag="${esc(x.id)}" data-ort="${esc(platz)}">Abbrechen</button></div>
+      <div class="klein">Geht als neue Rückfrage zum selben Thema; Claude sieht dabei die Frage und seine Antwort davor.</div></div>`;
   }
 
   // ------------------------------------------------------------------ Antwort kopieren, teilen, als Aufgabe
@@ -3818,7 +3865,7 @@ class PebsVersicherungenKarte extends HTMLElement {
   }
 
   // Antwort-Knöpfe: allgemein „Ist so gewollt“/„Habe ich geändert“, beim Befund zur Zahlung „Läuft noch“/„Ist beendet“
-  _antwortKnoepfe(b) {
+  _befundAntwortKnoepfe(b) {
     const a = b.antwort;
     if (a && a.art !== "notiz") return `<button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="zuruecksetzen">Antwort zurücksetzen</button>`;
     // Bezahlt, aber kein Vertrag: Dokument über peBs Assistent hochladen oder bewusst nicht aufnehmen
@@ -3843,7 +3890,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       ? `<div class="antwort"><ha-icon icon="mdi:link-variant"></ha-icon> ${a.verbund.status === "ignoriert" ? "Ignoriert" : "Erledigt"} in ${esc(a.verbund.von_name)} am ${datum(a.zeit)} – gilt auch hier (peBs-Verbund)</div>`
       : `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc(this._antwortName(b, a.art))} am ${datum(a.zeit)}${a.notiz && a.notiz !== this._antwortName(b, a.art) ? `: ${esc(a.notiz)}` : ""}</div>`) : "";
     const knoepfe = `<div class="knoepfe klein">
-      ${this._antwortKnoepfe(b)}
+      ${this._befundAntwortKnoepfe(b)}
       <details class="notiz"><summary>Notiz</summary><textarea data-notiz="${esc(b.id)}" rows="2">${esc(a?.notiz || "")}</textarea><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="notiz">Notiz speichern</button></details>
       ${this._frageDetails({ art: "befund", id: b.id })}</div>`;
     const ziel = this._zielBefund?.id === b.id && Date.now() < this._zielBefund.bis;
@@ -4621,6 +4668,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       details.rueckfrage[open] { flex: 1 1 100%; }
       .frage-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
       .frage-form textarea { width: 100%; min-height: 48px; resize: vertical; }
+      .antwort-form { margin: 4px 0 4px 22px; padding-left: 8px; border-left: 2px solid var(--akzent); } .antwort-form .klein { opacity: .8; }
       .frage-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .frage-zeile select { flex: 1 1 200px; min-width: 0; }
       details.aeltere > summary { margin: 6px 0; }
       [hidden] { display: none !important; }

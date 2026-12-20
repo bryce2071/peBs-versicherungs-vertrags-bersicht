@@ -60,3 +60,25 @@ def test_zahlen_schritte_gueltig():
             zahl = (f.get("selector") or {}).get("number")
             if zahl and "step" in zahl:
                 assert zahl["step"] == "any" or float(zahl["step"]) >= 0.001, (name, feld)
+
+
+def test_karte_ohne_doppelte_methoden():
+    """Zwei Methoden gleichen Namens in einer Klasse: die zweite ersetzt still die erste (so zeigten 1.23 und 1.24 unter
+    jeder Antwort von Claude „Antwort zurücksetzen“ statt Kopieren, Teilen, Als Aufgabe)."""
+    zeilen = (PAKET / "frontend" / "pebs-versicherungen-karte.js").read_text().splitlines()
+    klasse, namen, doppelt = None, {}, []
+    for nr, z in enumerate(zeilen, 1):
+        if m := re.match(r"^\s*class (\w+)", z):
+            klasse, namen = m.group(1), {}
+            continue
+        if z.startswith("}"):  # Ende der Klasse
+            klasse = None
+            continue
+        m = re.match(r"^  ((?:static |async |get |set )*)([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{", z)
+        if klasse and m and m.group(2) not in ("if", "for", "while", "switch", "catch", "function"):
+            art = "".join(w for w in m.group(1).split() if w in ("static", "get", "set"))
+            schluessel = (art, m.group(2))
+            if schluessel in namen:
+                doppelt.append(f"{klasse}.{m.group(2)} (Zeilen {namen[schluessel]} und {nr})")
+            namen[schluessel] = nr
+    assert not doppelt, doppelt
