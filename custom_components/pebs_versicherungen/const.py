@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.24.0"
+VERSION = "1.25.0"
 REPO = "https://github.com/bryce2071/peBs-versicherungs-vertrags-bersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -101,6 +101,13 @@ DIENST_AUFTRAG_SPEICHERN = "auftrag_speichern"  # Claude-Aufgabe: Antwort mit Vo
 DIENST_DOKUMENT_LESEN = "dokument_lesen"  # Claude-Aufgabe: Text eines Vertragsdokuments lesen (nur lesen)
 DIENST_TARIF_TEXT = "tarif_text"  # Karte: Originalwortlaut der Tarife eines Vertrags (aus den Dokumenten)
 ANTWORTEN = ("gewollt", "geaendert", "notiz", "zuruecksetzen")
+# peBs-Verbund (ab 1.25.0): Zentrale im peBs Assistenten (ab 1.69.0, docs/verbund.md dort)
+DIENST_VERBUND_EINTRAEGE = "verbund_eintraege"  # Befunde mit Stand, Thema, Bezügen und Link (nur Antwort)
+DIENST_VERBUND_STATUS = "verbund_status"  # Stand aus der Zentrale (in einer anderen Integration erledigt …)
+DIENST_VERBUND_SUCHEN = "verbund_suchen"  # Verträge zu Bezügen anderer Integrationen (nur Antwort)
+VERBUND_STATUS = ("offen", "erledigt", "ignoriert", "spaeter")
+VERBUND_EREIGNIS = "pebs_verbund_geaendert"
+VERBUND_ZENTRALE = "pebs_assistent"
 AUFTRAG_AKTIONEN = ("neu", "abbrechen", "entfernen", "gelesen", "uebernehmen", "aufgabe")
 
 # Rückfragen an Claude – beantwortet von der geplanten Claude-Aufgabe des peBs Assistenten, die auch dessen

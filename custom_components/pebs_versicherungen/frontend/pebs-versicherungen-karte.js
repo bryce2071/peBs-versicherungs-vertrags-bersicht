@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.24.0";
+const VERSION = "1.25.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -1926,6 +1926,230 @@ PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:cen
   @media print { .pebs-wg { display:none !important; } }`;
 // ------------------------------------------------------------------ Ende „Weitergeben“
 
+// ------------------------------------------------------------------ Verbund (gleich in allen peBs-Karten)
+// peBs-Verbund: Unter jedem Eintrag (Meldung, Hinweis, Aufgabe, Frage …) steht eingeklappt eine Kurzzeile „Dazu in
+// anderen Integrationen: …“ – was die Zentrale im peBs Assistenten (Dienst zusammenhang, ab Assistent 1.69.0) zu
+// diesem Eintrag in den anderen peBs-Integrationen findet: dieselbe Sache dort (mit Stand), Buchungen, Bestellungen,
+// Dokumente, Mails, Claude-Fragen und Aufgaben. Antippen klappt alles auf, „Öffnen“ springt zum Eintrag. Wurde
+// dieselbe Sache woanders erledigt, steht darunter „Erledigt in … am …“. Ohne die Zentrale fehlt die Zeile; findet
+// sie nichts, auch.
+// Karte: PebsVerbund.html(karte, { herkunft, id, schluessel, bezuege }) gibt die Zeile als HTML zurück – herkunft =
+// Domain der Integration, id = Kennung des Eintrags dort, schluessel = Schlüssel aus „Weitergeben“
+// (PebsWeitergeben.schluessel, daran hängen Claude-Fragen und Aufgaben), bezuege = Liste „art:wert“ (buchung:…,
+// vertrag:…, bestellnr:…, vertragsnr:…, paperless:…, mail:…; Beschreibung in docs/verbund.md im Repo
+// peBs-Assistent). Die Kurzzeilen aller gezeigten Einträge holt der Baustein gesammelt mit einem Aufruf kurz nach
+// dem Zeichnen (gemerkt PebsVerbund.MERKEN_MS), das Aufgeklappte beim Antippen. Er zeichnet nur seine eigene Zeile
+// neu – die Karte muss dafür nichts tun. Klicks fängt er an this.shadowRoot ab (Erfassungsphase).
+class PebsVerbund {
+  static html(karte, e) {
+    if (!karte || !e || !e.herkunft || !e.id || !PebsVerbund.da(karte)) return "";
+    const k = PebsVerbund.schluessel(e);
+    PebsVerbund.eintraege.set(k, {
+      herkunft: String(e.herkunft), id: String(e.id), schluessel: e.schluessel ? String(e.schluessel) : "",
+      bezuege: (Array.isArray(e.bezuege) ? e.bezuege : []).map(String).slice(0, 80),
+    });
+    PebsVerbund.binden(karte);
+    PebsVerbund.planen(karte, k);
+    return `<div class="pebs-vb" data-pebs-vb="${k}">${PebsVerbund.zeile(k)}</div>`;
+  }
+
+  static da(karte) {
+    const s = karte && karte._hass && karte._hass.services;
+    return !!(s && s.pebs_assistent && s.pebs_assistent.zusammenhang);
+  }
+
+  static schluessel(e) {
+    const s = `${e.herkunft}|${e.id}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `v${h.toString(36)}`;
+  }
+
+  // Kurzzeile (zugeklappt) bzw. alles (aufgeklappt)
+  static zeile(k) {
+    const esc = PebsVerbund.esc;
+    const r = PebsVerbund.cache.get(k);
+    if (!r || !r.daten) return "";
+    const d = r.daten;
+    const erledigt = d.erledigt && d.erledigt.text
+      ? `<div class="pebs-vb-erledigt"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${esc(d.erledigt.text)}</span></div>` : "";
+    if (!d.anzahl) return erledigt;
+    const auf = PebsVerbund.offen.has(k);
+    const kopf = `<div class="pebs-vb-kopf" data-pebs-vb-auf="${k}" role="button" tabindex="0" title="${auf ? "Zuklappen" : "Alles zeigen, was die anderen peBs-Integrationen dazu wissen"}">`
+      + `<ha-icon icon="mdi:link-variant"></ha-icon><span><b>Dazu in anderen Integrationen:</b> ${esc(d.kurz || `${d.anzahl} Treffer`)}</span>`
+      + `<ha-icon class="pebs-vb-pfeil" icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></div>`;
+    return kopf + erledigt + (auf ? `<div class="pebs-vb-inhalt">${PebsVerbund.voll(k)}</div>` : "");
+  }
+
+  static voll(k) {
+    const esc = PebsVerbund.esc;
+    const r = PebsVerbund.cache.get(k);
+    const v = r && r.voll;
+    if (!v) return `<div class="pebs-vb-klein">${r && r.vollFehler ? esc(r.vollFehler) : "Wird geladen …"}</div>`;
+    const gruppen = v.gruppen || [];
+    if (!gruppen.length) return `<div class="pebs-vb-klein">Nichts mehr gefunden.</div>`;
+    return gruppen.map((g) => `<div class="pebs-vb-gruppe"><div class="pebs-vb-gname">${g.icon ? `<ha-icon icon="${esc(g.icon)}"></ha-icon>` : ""}${esc(g.name || g.domain || "")}</div>`
+      + (g.treffer || []).map((t) => {
+        const stand = t.status_text ? `<span class="pebs-vb-stand${t.status && t.status !== "offen" ? " zu" : ""}">${esc(t.status_text)}</span>` : "";
+        const link = t.link && t.link.pfad ? `<a href="#" data-pebs-vb-link="${esc(t.link.pfad)}" title="Dort öffnen">Öffnen</a>` : "";
+        return `<div class="pebs-vb-treffer"><div class="pebs-vb-titel">${esc(t.titel || "")}${stand}${link}</div>${t.text ? `<div class="pebs-vb-text">${esc(t.text)}</div>` : ""}</div>`;
+      }).join("") + "</div>").join("");
+  }
+
+  // Kurzzeilen gesammelt holen: alle Einträge der Karte ohne frische Antwort mit einem Aufruf
+  static planen(karte, k) {
+    const r = PebsVerbund.cache.get(k);
+    if (r && (r.laedt || Date.now() - r.zeit < PebsVerbund.MERKEN_MS)) return;
+    PebsVerbund.wartend.add(k);
+    PebsVerbund.karteZuletzt = karte;
+    clearTimeout(PebsVerbund.uhr);
+    PebsVerbund.uhr = setTimeout(() => PebsVerbund.laden(), 80);
+  }
+
+  static async laden() {
+    const karte = PebsVerbund.karteZuletzt;
+    const hass = karte && karte._hass;
+    const keys = [...PebsVerbund.wartend].slice(0, 120);
+    PebsVerbund.wartend.clear();
+    if (!hass || typeof hass.callWS !== "function" || !keys.length) return;
+    const liste = keys.map((k) => ({ ref: k, ...PebsVerbund.eintraege.get(k) })).filter((e) => e.herkunft);
+    keys.forEach((k) => PebsVerbund.cache.set(k, { ...(PebsVerbund.cache.get(k) || {}), laedt: true, zeit: Date.now() }));
+    let antwort = null;
+    try {
+      const w = await hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "zusammenhang", service_data: { eintraege: liste }, return_response: true });
+      antwort = (w && w.response && w.response.eintraege) || {};
+    } catch (x) {
+      antwort = {};
+    }
+    keys.forEach((k) => {
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, laedt: false, zeit: Date.now(), daten: antwort[k] || { anzahl: 0 }, voll: alt.voll && antwort[k] ? alt.voll : null });
+      PebsVerbund.zeichnen(k);
+    });
+  }
+
+  static async vollLaden(karte, k) {
+    const hass = karte && karte._hass;
+    const e = PebsVerbund.eintraege.get(k);
+    if (!hass || !e) return;
+    try {
+      const w = await hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "zusammenhang", service_data: { eintraege: [{ ref: k, ...e }], voll: true }, return_response: true });
+      const d = w && w.response && w.response.eintraege && w.response.eintraege[k];
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, daten: d || alt.daten, voll: d || { gruppen: [] }, vollFehler: "", zeit: Date.now() });
+    } catch (x) {
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, vollFehler: `Nicht geladen: ${x.message || x}` });
+    }
+    PebsVerbund.zeichnen(k);
+  }
+
+  // nur die eigene Zeile neu zeichnen – in allen Karten, die sie zeigen
+  static zeichnen(k) {
+    for (const karte of PebsVerbund.karten) {
+      const w = karte.shadowRoot;
+      if (!w || typeof w.querySelectorAll !== "function") continue;
+      w.querySelectorAll(`[data-pebs-vb="${k}"]`).forEach((el) => { el.innerHTML = PebsVerbund.zeile(k); });
+    }
+  }
+
+  static binden(karte) {
+    PebsVerbund.karten.add(karte);
+    const w = karte.shadowRoot;
+    if (!w || typeof w.addEventListener !== "function") return;
+    if (!w.__pebsVbBlatt) {
+      try {
+        w.__pebsVbBlatt = new CSSStyleSheet();
+        w.__pebsVbBlatt.replaceSync(PebsVerbund.STIL);
+      } catch (x) {
+        w.__pebsVbBlatt = "ohne";
+      }
+    }
+    if (w.__pebsVbBlatt !== "ohne" && Array.isArray(w.adoptedStyleSheets) && !w.adoptedStyleSheets.includes(w.__pebsVbBlatt)) {
+      try {
+        w.adoptedStyleSheets = [...w.adoptedStyleSheets, w.__pebsVbBlatt];
+      } catch (x) {
+        /* ohne eigenen Stil */
+      }
+    }
+    if (w.__pebsVbAn) return;
+    w.__pebsVbAn = true;
+    const handeln = (ev) => {
+      const t = ev.target && ev.target.closest ? ev.target : null;
+      if (!t) return;
+      const link = t.closest("[data-pebs-vb-link]");
+      const auf = link ? null : t.closest("[data-pebs-vb-auf]");
+      if (!link && !auf) return;
+      if (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (link) {
+        PebsVerbund.navigieren(link.dataset.pebsVbLink);
+        return;
+      }
+      const k = auf.dataset.pebsVbAuf;
+      if (PebsVerbund.offen.has(k)) PebsVerbund.offen.delete(k);
+      else {
+        PebsVerbund.offen.add(k);
+        const r = PebsVerbund.cache.get(k);
+        if (!r || !r.voll) PebsVerbund.vollLaden(karte, k);
+      }
+      PebsVerbund.zeichnen(k);
+    };
+    w.addEventListener("click", handeln, true);
+    w.addEventListener("keydown", handeln, true);
+  }
+
+  static navigieren(pfad) {
+    if (!pfad) return;
+    window.history.pushState(null, "", pfad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  // nach einer eigenen Antwort (Erledigt, Ignorieren …): Kurzzeilen neu holen
+  static vergessen() {
+    PebsVerbund.cache.clear();
+  }
+
+  static esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+}
+PebsVerbund.MERKEN_MS = 120000;
+PebsVerbund.eintraege = new Map(); // Schlüssel → { herkunft, id, schluessel, bezuege }
+PebsVerbund.cache = new Map(); // Schlüssel → { zeit, laedt, daten, voll, vollFehler }
+PebsVerbund.offen = new Set();
+PebsVerbund.wartend = new Set();
+PebsVerbund.karten = new Set();
+PebsVerbund.karteZuletzt = null;
+PebsVerbund.uhr = null;
+PebsVerbund.STIL = `.pebs-vb { margin:6px 0 0; font-size:.85rem; line-height:1.35; }
+  .pebs-vb:empty { display:none; }
+  .pebs-vb .pebs-vb-kopf { display:flex; align-items:flex-start; gap:6px; padding:5px 8px; border-radius:8px; cursor:pointer;
+    border:1px dashed var(--divider-color, #ddd); color:var(--secondary-text-color, #727272); -webkit-user-select:none; user-select:none; }
+  .pebs-vb .pebs-vb-kopf:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .06); }
+  .pebs-vb .pebs-vb-kopf:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+  .pebs-vb .pebs-vb-kopf b { color:var(--primary-text-color, #212121); font-weight:600; }
+  .pebs-vb .pebs-vb-kopf > span { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .pebs-vb ha-icon { --mdc-icon-size:16px; width:16px; height:16px; display:inline-flex; flex:none; margin:1px 0 0; }
+  .pebs-vb .pebs-vb-kopf > ha-icon:first-child { color:var(--primary-color, #03a9f4); }
+  .pebs-vb .pebs-vb-erledigt { display:flex; align-items:center; gap:6px; margin:4px 2px 0; color:var(--success-color, #43a047); font-size:.82rem; }
+  .pebs-vb .pebs-vb-inhalt { margin:4px 0 0 10px; padding-left:10px; border-left:2px solid var(--divider-color, #ddd); display:flex; flex-direction:column; gap:8px; }
+  .pebs-vb .pebs-vb-gname { display:flex; align-items:center; gap:5px; font-weight:600; font-size:.8rem; color:var(--secondary-text-color, #727272);
+    text-transform:none; margin-bottom:2px; }
+  .pebs-vb .pebs-vb-treffer { padding:3px 0; }
+  .pebs-vb .pebs-vb-titel { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; color:var(--primary-text-color, #212121); overflow-wrap:anywhere; }
+  .pebs-vb .pebs-vb-titel a { color:var(--primary-color, #03a9f4); text-decoration:none; font-size:.8rem; cursor:pointer; }
+  .pebs-vb .pebs-vb-text { font-size:.8rem; color:var(--secondary-text-color, #727272); white-space:pre-line; overflow-wrap:anywhere; }
+  .pebs-vb .pebs-vb-stand { font-size:.72rem; padding:0 6px; border-radius:8px; border:1px solid var(--warning-color, #ffa600); color:var(--warning-color, #ffa600); }
+  .pebs-vb .pebs-vb-stand.zu { border-color:var(--success-color, #43a047); color:var(--success-color, #43a047); }
+  .pebs-vb .pebs-vb-klein { font-size:.8rem; color:var(--secondary-text-color, #727272); }
+  @media print { .pebs-vb { display:none !important; } }`;
+// ------------------------------------------------------------------ Ende „Verbund“
+
 class PebsVersicherungenKarte extends HTMLElement {
   // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
   get _sp() {
@@ -1970,6 +2194,11 @@ class PebsVersicherungenKarte extends HTMLElement {
   getCardSize() { return 14; }
 
   connectedCallback() {
+    // ab 1.25.0 (peBs-Verbund): Link aus einer anderen peBs-Karte – Befund bzw. Vertrag aufgeklappt zeigen
+    if (!this._ortHoerer) this._ortHoerer = () => setTimeout(() => this._sprungLesen(), 0);
+    window.addEventListener("location-changed", this._ortHoerer);
+    window.addEventListener("popstate", this._ortHoerer);
+    this._sprungLesen();
     if (!this._beobachter) {
       this._beobachter = new ResizeObserver((e) => {
         const b = Math.floor(e[0].contentRect.width);
@@ -1985,6 +2214,34 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   disconnectedCallback() {
     if (this._beobachter) { this._beobachter.disconnect(); this._beobachter = null; }
+    if (this._ortHoerer) {
+      window.removeEventListener("location-changed", this._ortHoerer);
+      window.removeEventListener("popstate", this._ortHoerer);
+    }
+  }
+
+  _sprungLesen() {
+    const q = new URLSearchParams(location.search);
+    const befund = q.get("pebs_befund");
+    const vertrag = q.get("pebs_vertrag");
+    const k = befund || vertrag ? location.pathname + location.search : "";
+    if (!k || k === this._sprungZuletzt) return;
+    this._sprungZuletzt = k;
+    this._sprung = befund ? { art: "befund", id: befund } : { art: "vertrag", id: vertrag };
+    this._sprungAusfuehren();
+  }
+
+  _sprungAusfuehren() {
+    const sp = this._sprung;
+    if (!sp || !this._d || !this.shadowRoot) return;
+    this._sprung = null;
+    if (sp.art === "befund") return this._zuBefund(sp.id);
+    this._tab = "vertraege";
+    if (this._filter) this._filter.status = "alle";
+    this._offen.add(sp.id);
+    this._render();
+    const ziel = this.shadowRoot.querySelector(`[data-vertrag="${CSS.escape(sp.id)}"]`);
+    if (ziel) requestAnimationFrame(() => PebsPosition.zeigen(ziel, { oben: true }));
   }
 
   // Aktualisieren-Knopf: holt die Integration gerade Daten (auch nach Zeitplan oder von einem anderen Gerät aus), dreht er sich
@@ -2030,6 +2287,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     this._laedt = false;
     if (this._tipptGerade()) { this._spaeter = true; return; }
     this._render();
+    if (this._sprung) this._sprungAusfuehren();  // ab 1.25.0: Link wartete auf die Daten
   }
 
   // Während man tippt, nicht neu zeichnen (Fokus und Eingabe gingen verloren) – das holt das Verlassen des Felds nach
@@ -2225,6 +2483,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "Abbuchungen aus Kontoauszügen und dem Finanzguru-Export werden über die Vertragsnummer den Verträgen zugeordnet – so zeigt sich auch, ob ein alter Vertrag noch bezahlt wird.",
       "<b>Zahlungen prüfen (neu in 1.23):</b> Bei jedem Vertrag sieht die Karte in den Kontoauszügen nach, wann er zuletzt bezahlt wurde, welche Termine seitdem fällig gewesen wären und ob die Auszüge sie überhaupt abdecken – und schätzt selbst ein, was daraus folgt: läuft, Zahlung fehlt, vermutlich beendet, keine Zahlung gefunden oder trotz Ende noch bezahlt. Mitgezählt wird, was dafür oder dagegen spricht: Der Nachfolger wird jetzt bezahlt (neue Nummer), Ablauf oder Kündigung, die Übersicht des Versicherers nennt ihn nicht mehr – oder ein neueres Dokument nennt ihn noch. In klaren Fällen gilt der Vertrag als „beendet“ und zählt nicht mehr zu den Beiträgen (Nachfolger bezahlt, Ablauf, Kündigung, fehlt in der Übersicht oder über 90 Tage über das bezahlte Ende hinaus); sonst steht er auf „unklar“. In der Prüfung bestätigst du das mit „Ist beendet“ oder widersprichst mit „Läuft noch“. Eigene Angaben gehen immer vor. Keine Abbuchung erwartet die Karte bei Betriebsrente, gesetzlicher Rente, Verträgen über den Arbeitgeber und Einmalbeiträgen.",
       "<b>Zuordnen der Zahlungen (neu in 1.23):</b> Nennt eine Buchung zwei Nummern – „neue Nummer (bisher: alte Nummer)“ –, zählt sie beim neuen Vertrag; bei Vorgänger und Nachfolger beim neueren. Steht gar keine Nummer in der Buchung, zählt sie beim Vertrag, dessen Versicherer im Empfänger steht und dessen Beitrag genau passt – aber nur, wenn das auf genau einen Vertrag zutrifft (aufgeklappt mit „über Versicherer und Betrag“ gekennzeichnet). Rückfragen an Claude bekommen die Zahlungen mit; Claude prüft bei jedem Vertrag, seit wann keine Zahlung mehr kam.",
+      "<b>Dazu in anderen Integrationen (neu in 1.25):</b> Unter jedem Befund und in jedem aufgeklappten Vertrag steht zugeklappt „Dazu in anderen Integrationen: …“, wenn die Zentrale im peBs Assistenten (ab 1.69) in deinen anderen peBs-Integrationen etwas dazu findet – über die Vertragsnummer und die Paperless-Dokumente des Vertrags: Abbuchungen und Hinweise in peBs Kontoauszüge, Dokumente und Mails im Assistenten, Claude-Fragen und Aufgaben. Antippen zeigt alles, „Öffnen“ springt hin. Beantwortest du einen Befund mit „Ist so gewollt“ oder „Habe ich geändert“, gilt das über die Zentrale auch dort, wo dieselbe Sache steht – etwa „Teurer: …“ in peBs Kontoauszüge zur selben Beitragserhöhung (gleiche Vertragsnummer); umgekehrt steht hier dann „Erledigt in … am …“. „Antwort zurücksetzen“ öffnet es wieder, auch dort.",
       "<b>Bezahlt, aber kein Vertrag (neu in 1.24):</b> Abbuchungen an Versicherer, Bausparkassen oder Vorsorge, die zu keinem Vertrag passen, fasst die Karte je Nummer im Verwendungszweck zusammen (ohne Nummer: gleicher Empfänger und Betrag, ab drei Zahlungen). Wird so eine Reihe noch bezahlt, steht in der Prüfung „Bezahlt, aber kein Vertrag: …“ – mit Zahlungen, Rhythmus, Summe im Jahr, Verwendungszweck und, wenn erkennbar, der Art (z. B. Rentenversicherung). „Dokument hochladen“ springt in peBs Assistent; sobald der Versicherungsschein gelesen ist, erscheint der Vertrag, und der Hinweis verschwindet. „Nicht aufnehmen“, wenn die Zahlung zu keinem Vertrag für diese Übersicht gehört. Umbuchungen zwischen eigenen Konten und Käufe bei Krypto-Börsen zählen nicht.",
       "Die Integration liest nur – Paperless, Drive und Mails schreibgeschützt – und speichert keine Zugangsdaten. „Aktualisieren“ holt die Dokumente neu und prüft alles.",
       "<b>Ordner in Synology Drive (neu in 1.21):</b> Welche Ordner gelesen werden, sagt peBs Ordnerstruktur – Versicherungen, Finanzen, Steuern, Verträge und Rente aus ihrer angelegten Struktur, in allen Bereichen (z. B. „Meine Dateien“ und ein gemeinsamer Ordner). Hat ein Bereich noch keine Struktur (etwa ein gemeinsamer Ordner vor dem Aufräumen), nennt peBs Ordnerstruktur dort die vorhandenen Ordner, die zu diesen Themen passen; Ordner mit unklarem Inhalt bleiben außen vor. Benennst oder verschiebst du dort einen Ordner der Struktur, liest diese Integration von selbst den neuen. Eigene Ordner aus den Einstellungen kommen dazu; ohne peBs Ordnerstruktur sucht sie wie bisher selbst nach passenden Namen. Unter „Dokumente“ steht bei jedem Ordner, woher er kommt – und welche eingetragenen Ordner es nicht mehr gibt.",
@@ -2267,6 +2526,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
+        "<b>Dazu in anderen Integrationen (neu in 1.25):</b> Die zugeklappte Zeile unter einem Befund zeigt, was deine anderen peBs-Integrationen zu seinen Verträgen wissen (Abbuchungen, Hinweise, Dokumente, Claude-Fragen, Aufgaben). Eine Antwort hier gilt über die Zentrale im peBs Assistenten auch dort, wo dieselbe Sache steht – und umgekehrt („Erledigt in … am …“).",
         "<b>Befunde zur Zahlung (neu in 1.23):</b> „vermutlich abgelaufen – letzte Zahlung am …“, „umgestellt – weiter bezahlt wird …“, „Zahlung fehlt seit …“ (bei Haus-, Haftpflicht-, Fahrzeug- und Existenzschutz als Wichtig, weil ohne Beitrag der Schutz entfallen kann), „keine Zahlung in den Kontoauszügen“ oder „als beendet geführt, aber noch bezahlt“. Dort stehen statt „Ist so gewollt“ die Knöpfe <b>Läuft noch</b> – der Vertrag zählt weiter wie laufend, bis wieder eine Zahlung kommt und danach erneut eine ausbleibt – und <b>Ist beendet</b>: trägt beim Vertrag den Status „beendet“ ein, mit dem Tag, bis zu dem er bezahlt ist, als Ende (unter „Angaben korrigieren“ änderbar). Notiz und Rückfrage an Claude gehen wie bei jedem Befund.",
         "<b>Bezahlt, aber kein Vertrag (neu in 1.24):</b> Zahlungen an Versicherer, Bausparkassen oder Vorsorge, die noch laufen, aber zu keinem bekannten Vertrag gehören – je Nummer im Verwendungszweck ein Befund (zwei und mehr Zahlungen: Mittel, bisher eine: Info). <b>Dokument hochladen</b> springt in peBs Assistent: oben steht, wofür hochgeladen wird, das Dokument geht direkt an Versicherungen & Verträge, „Zurück zu Versicherungen & Verträge“ bringt dich hierher zurück. Ist der Vertrag danach bekannt, verschwindet der Befund von selbst. <b>Nicht aufnehmen</b> blendet ihn als beantwortet aus – etwa für eine Mitgliedschaft, die keine Versicherung ist.",
         "Rückfrage an Claude: allgemein oben, zu einem Befund direkt beim Befund, zu einem Dokument im Tab Dokumente, zu Anlageformen im Tab Wissen, zu einer Frist im Tab Fristen, zu einer Aufgabe für die Steuererklärung im Tab Steuern. Oben stehen alle Rückfragen mit ihrem Bezug – den Bezug antippen springt dorthin. Neue Antworten zählt der Tab.",
@@ -3361,7 +3621,8 @@ class PebsVersicherungenKarte extends HTMLElement {
       v.zahlung?.text ? `Zahlungen: ${v.zahlung.text}` : "",
       befunde.length ? `Befunde: ${befunde.map((b) => b.titel).join("; ")}` : "",
     ].filter(Boolean).join("\n");
-    const wg = PebsWeitergeben.knoepfe(this, { id: `vertrag:${v.id}`, titel: `Vertrag: ${v.name}`, text: wgText, quelle: HERKUNFT, tags: ["Versicherungen"] });
+    const wg = PebsWeitergeben.knoepfe(this, { id: `vertrag:${v.id}`, titel: `Vertrag: ${v.name}`, text: wgText, quelle: HERKUNFT, tags: ["Versicherungen"] })
+      + PebsVerbund.html(this, { herkunft: DOMAIN, id: `vertrag:${v.id}`, schluessel: PebsWeitergeben.schluessel({ quelle: HERKUNFT, id: `vertrag:${v.id}` }), bezuege: this._vertragBezuege(v) });
     return `<div class="v-detail">${this._personenHtml(v)}${this._tarifeHtml(v)}${fakten}${wg}${verlauf}${aend ? `<h4>Beitragsänderungen</h4><ul class="klein">${aend}</ul>` : ""}
       ${bef ? `<h4>Befunde</h4>${bef}` : ""}${docs ? `<h4>Dokumente</h4><ul class="klein">${docs}</ul>` : ""}
       ${this._d.rueckfragen ? `<h4>Rückfragen an Claude</h4>${this._auftraegeHtml({ art: "vertrag", id: v.id })}<div class="knoepfe klein">${this._frageDetails({ art: "vertrag", id: v.id }, "Frage zu diesem Vertrag")}</div>` : ""}
@@ -3578,7 +3839,9 @@ class PebsVersicherungenKarte extends HTMLElement {
   _befund(b, kompakt = false) {
     const a = b.antwort;
     const vertraege = (b.vertraege || []).map((id) => `<a data-aktion="zu-vertrag" data-id="${esc(id)}">${esc(this._vertragName(id))}</a>`).join(", ");
-    const antwortText = a ? `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc(this._antwortName(b, a.art))} am ${datum(a.zeit)}${a.notiz && a.notiz !== this._antwortName(b, a.art) ? `: ${esc(a.notiz)}` : ""}</div>` : "";
+    const antwortText = a ? (a.verbund?.von_name
+      ? `<div class="antwort"><ha-icon icon="mdi:link-variant"></ha-icon> ${a.verbund.status === "ignoriert" ? "Ignoriert" : "Erledigt"} in ${esc(a.verbund.von_name)} am ${datum(a.zeit)} – gilt auch hier (peBs-Verbund)</div>`
+      : `<div class="antwort"><ha-icon icon="mdi:comment-check-outline"></ha-icon> ${esc(this._antwortName(b, a.art))} am ${datum(a.zeit)}${a.notiz && a.notiz !== this._antwortName(b, a.art) ? `: ${esc(a.notiz)}` : ""}</div>`) : "";
     const knoepfe = `<div class="knoepfe klein">
       ${this._antwortKnoepfe(b)}
       <details class="notiz"><summary>Notiz</summary><textarea data-notiz="${esc(b.id)}" rows="2">${esc(a?.notiz || "")}</textarea><button class="knopf flach" data-aktion="antwort" data-befund="${esc(b.id)}" data-antwort="notiz">Notiz speichern</button></details>
@@ -3588,7 +3851,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       <div class="b-kopf">${this._schwere(b.schwere)}<b>${esc(b.titel)}</b></div>
       <div class="b-zahlen">${b.ersparnis ? `<span class="spar">Ersparnis bis ${eur0(b.ersparnis)}/Jahr${b.ersparnis_art === "geschaetzt" ? " (geschätzt)" : ""}</span>` : ""}${b.mehrkosten ? `<span class="rauf">+${eur0(b.mehrkosten)}/Jahr</span>` : ""}${b.erstattung ? `<span class="spar">Erstattung möglich: ${eur(b.erstattung)}</span>` : ""}${b.frist ? `<span class="frist">Frist ${datum(b.frist)}${tageBis(b.frist) >= 0 ? ` (in ${tageBis(b.frist)} Tagen)` : " (vorbei)"}</span>` : ""}${b.erstmals ? `<span class="seit">seit ${datum(b.erstmals)}</span>` : ""}</div>
       <p>${esc(b.text)}</p>${b.tipp ? `<p class="tipp"><ha-icon icon="mdi:lightbulb-outline"></ha-icon> ${esc(b.tipp)}</p>` : ""}
-      ${!kompakt && vertraege ? `<div class="klein">Vertrag: ${vertraege}</div>` : ""}${this._quellen(b.quellen)}${this._befundWg(b)}${antwortText}${this._auftraegeHtml({ art: "befund", id: b.id })}${knoepfe}</div>`;
+      ${!kompakt && vertraege ? `<div class="klein">Vertrag: ${vertraege}</div>` : ""}${this._quellen(b.quellen)}${this._befundWg(b)}${this._verbundBefund(b)}${antwortText}${this._auftraegeHtml({ art: "befund", id: b.id })}${knoepfe}</div>`;
   }
 
   // ------------------------------------------------------------------ Weitergeben: Kopieren, Teilen, Als Aufgabe
@@ -3596,6 +3859,22 @@ class PebsVersicherungenKarte extends HTMLElement {
   _quellenZeilen(qs) {
     const z = (qs || []).filter(Boolean).map((q) => (q.url ? `• ${q.name || q.titel || ""}: ${q.url}` : `• ${q.name || q.titel || ""}`));
     return z.length ? `Quellen:\n${z.join("\n")}` : "";
+  }
+
+  // peBs-Verbund (ab 1.25.0): „Dazu in anderen Integrationen“ – Bezüge (Vertragsnummer, Paperless-Dokumente der Verträge)
+  // rechnet die Integration (Feld bezuege), der Schlüssel ist der aus „Weitergeben“
+  _verbundBefund(b) {
+    return PebsVerbund.html(this, { herkunft: DOMAIN, id: b.id, schluessel: PebsWeitergeben.schluessel({ quelle: HERKUNFT, id: `befund:${b.id}` }), bezuege: b.bezuege || [] });
+  }
+
+  _vertragBezuege(v) {
+    const aus = [];
+    for (const n of [v.nummer, ...(v.nummern || [])]) {
+      const k = String(n || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+      if (k.length >= 5 && !aus.includes(`vertragsnr:${k}`)) aus.push(`vertragsnr:${k}`);
+    }
+    for (const d of v.dokumente || []) if (String(d.schluessel || "").startsWith("paperless:") && !aus.includes(d.schluessel)) aus.push(d.schluessel);
+    return aus.slice(0, 40);
   }
 
   // Befund: Zahlen, Text, Tipp, Verträge, Quellen und deine Antwort

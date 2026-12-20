@@ -641,6 +641,46 @@
           "description": "Schlüssel, z. B. paperless:453 oder drive:/Pfad/Datei.pdf."
         }
       }
+    },
+    "verbund_eintraege": {
+      "name": "Verbund: Befunde",
+      "description": "Für die Zentrale im peBs Assistenten (peBs-Verbund): alle Befunde mit Stand, Thema, Bezügen und Link."
+    },
+    "verbund_status": {
+      "name": "Verbund: Stand übernehmen",
+      "description": "Aus der Zentrale: Ein Befund wurde in einer anderen Integration erledigt, ignoriert oder wieder geöffnet.",
+      "fields": {
+        "id": {
+          "name": "Befund",
+          "description": "Kennung des Befunds."
+        },
+        "status": {
+          "name": "Stand",
+          "description": "offen, erledigt, ignoriert oder spaeter."
+        },
+        "von": {
+          "name": "Von",
+          "description": "Domain der Integration."
+        },
+        "von_name": {
+          "name": "Von (Name)",
+          "description": "Name der Integration."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Optional."
+        }
+      }
+    },
+    "verbund_suchen": {
+      "name": "Verbund: Verträge suchen",
+      "description": "Für die Zentrale: Verträge zu Bezügen anderer Integrationen (Vertragsnummer, Paperless-Dokument) – liest nur.",
+      "fields": {
+        "bezuege": {
+          "name": "Bezüge",
+          "description": "Liste wie [\"vertragsnr:1234567890\"]."
+        }
+      }
     }
   }
 }

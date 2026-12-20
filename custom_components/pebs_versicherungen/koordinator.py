@@ -32,6 +32,7 @@ from . import (
     quellen,
     steuern,
     tarife,
+    verbund,
     vertraege,
     wissen,
 )
@@ -67,6 +68,8 @@ from .const import (
     SIGNAL_NEU,
     SPEICHER_VERSION,
     STANDARD,
+    VERBUND_EREIGNIS,
+    VERBUND_ZENTRALE,
     START_VERZOEGERUNG_S,
     TEXT_CACHE_MAX,
     TEXT_CACHE_S,
@@ -225,6 +228,7 @@ class Uebersicht:
             if speichern:
                 await self.async_speichern()
             async_dispatcher_send(self.hass, SIGNAL_NEU)
+            self.hass.bus.async_fire(VERBUND_EREIGNIS, {"herkunft": DOMAIN})  # ab 1.25.0: Zentrale holt neu
             return {"status": self.status["zustand"], "meldungen": meldungen,
                     "vertraege": len(ergebnis["vertraege"]), "befunde_offen": sum(ergebnis["pruefung"]["anzahl"].values())}
 
@@ -566,6 +570,9 @@ class Uebersicht:
                                     daten.get("freistellung_rollen"), kr, heute)
         st = steuern.auswerten(vs, kr, k["haushalt"], daten["freistellung"], daten["ertraege"], heute, fs=fs)
         pr = pruefung.pruefen(vs, k["haushalt"], st, kr, daten["antworten"], heute, konto=erg.get("konto"))
+        je_id = {v["id"]: v for v in vs}
+        for b in pr["befunde"]:  # peBs-Verbund (ab 1.25.0): Vertragsnummern und Dokumente der Verträge
+            b["bezuege"] = verbund.befund_bezuege(b, je_id)
         dg = diagramme.berechnen(vs, kr, st, pr["befunde"], list(k["personen"]), heute)
         return {
             "version": VERSION, "stand": dt_util.now().isoformat(timespec="seconds"), "heute": heute,
@@ -662,8 +669,10 @@ class Uebersicht:
         await self.async_aktualisieren("Dokument zugeordnet", holen=False)
         return {"dokument": dokument, "vertrag": z.get(dokument)}
 
-    async def async_beantworten(self, befund_id: str, antwort: str, notiz: str | None) -> dict[str, Any]:
+    async def async_beantworten(self, befund_id: str, antwort: str, notiz: str | None,
+                                verbund_von: dict[str, Any] | None = None) -> dict[str, Any]:
         antworten = self.daten["antworten"]
+        vorher = verbund.status({"antwort": antworten.get(befund_id)})
         if antwort == "zuruecksetzen":
             antworten.pop(befund_id, None)
         else:
@@ -671,8 +680,63 @@ class Uebersicht:
             antworten[befund_id] = {"art": antwort if antwort != "notiz" else (alt.get("art") or "notiz"),
                                     "notiz": notiz if notiz is not None else alt.get("notiz", ""),
                                     "zeit": dt_util.now().isoformat(timespec="seconds")}
+            if verbund_von:  # aus der Zentrale: wer es wo erledigt hat (ab 1.25.0)
+                antworten[befund_id]["verbund"] = verbund_von
         await self.async_aktualisieren(f"Antwort {antwort}", holen=False)
+        nachher = verbund.status({"antwort": antworten.get(befund_id)})
+        if not verbund_von and nachher != vorher:
+            self.hass.async_create_task(self._verbund_melden(befund_id, nachher))
         return {"befund_id": befund_id, "antwort": antworten.get(befund_id)}
+
+    # ------------------------------------------------------------------ peBs-Verbund (ab 1.25.0)
+
+    def _befund(self, befund_id: str) -> dict[str, Any] | None:
+        return next((b for b in (self.ergebnis or {}).get("pruefung", {}).get("befunde") or []
+                     if b.get("id") == befund_id), None)
+
+    def verbund_eintraege(self) -> dict[str, Any]:
+        erg = self.ergebnis or {}
+        je_id = {v["id"]: v for v in erg.get("vertraege") or []}
+        return {"ok": True, "name": verbund.QUELLE_NAME, "karte": verbund.KARTE,
+                "eintraege": verbund.eintraege((erg.get("pruefung") or {}).get("befunde") or [], je_id)}
+
+    def verbund_suchen(self, bezuege: list[str]) -> dict[str, Any]:
+        return {"ok": True, "name": verbund.QUELLE_NAME, "karte": verbund.KARTE,
+                "treffer": verbund.suchen((self.ergebnis or {}).get("vertraege") or [], bezuege)}
+
+    async def async_verbund_status(self, befund_id: str, status: str, von: str, von_name: str | None,
+                                   notiz: str | None) -> dict[str, Any]:
+        """Stand aus der Zentrale: in einer anderen Integration erledigt, ignoriert oder wieder offen."""
+        b = self._befund(befund_id)
+        a = self.daten["antworten"].get(befund_id) or {}
+        if b is None and not a:
+            return {"ok": False, "fehler": "Befund nicht gefunden"}
+        if verbund.status({"antwort": a}) == status or status == "spaeter":
+            return {"ok": True, "unveraendert": True}
+        name = von_name or von
+        if status == "offen":
+            if not a.get("verbund"):  # nur zurücknehmen, was die Zentrale gesetzt hat
+                return {"ok": True, "unveraendert": True}
+            await self.async_beantworten(befund_id, "zuruecksetzen", None, verbund_von={"von": von})
+            return {"ok": True}
+        jetzt = dt_util.now().isoformat(timespec="seconds")
+        text = notiz or (f"In {name} erledigt" if status == "erledigt" else f"In {name} ignoriert")
+        await self.async_beantworten(befund_id, "gewollt", text, verbund_von={
+            "von": von, "von_name": name, "status": status, "zeit": jetzt})
+        return {"ok": True}
+
+    async def _verbund_melden(self, befund_id: str, status: str) -> None:
+        """Eigene Antwort an die Zentrale (peBs Assistent ab 1.69.0) – dort gilt sie für dieselbe Sache überall."""
+        if not self.hass.services.has_service(VERBUND_ZENTRALE, "verbund_status"):
+            return
+        b = self._befund(befund_id) or {"id": befund_id}
+        e = next(iter(verbund.eintraege([b], {v["id"]: v for v in (self.ergebnis or {}).get("vertraege") or []})))
+        try:
+            await self.hass.services.async_call(VERBUND_ZENTRALE, "verbund_status", {
+                "herkunft": DOMAIN, "id": befund_id, "status": status, "titel": e["titel"],
+                "schluessel": e["schluessel"], "bezuege": e["bezuege"]}, blocking=True)
+        except Exception as err:  # noqa: BLE001 – die Zentrale ist Zusatz, die Antwort gilt hier trotzdem
+            _LOGGER.debug("Zentrale nicht erreicht: %s", err)
 
     async def async_freistellung(self, bank: str, betrag: float | None, seit: str | None, fuer: str | None,
                                  loeschen: bool, schluessel: str | None = None) -> dict[str, Any]:

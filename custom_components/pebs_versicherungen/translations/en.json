@@ -641,6 +641,46 @@
           "description": "Key, e.g. paperless:453 or drive:/path/file.pdf."
         }
       }
+    },
+    "verbund_eintraege": {
+      "name": "Network: findings",
+      "description": "For the hub in peBs Assistent (peBs network): all findings with state, topic, references and link."
+    },
+    "verbund_status": {
+      "name": "Network: take over state",
+      "description": "From the hub: a finding was done, ignored or reopened in another integration.",
+      "fields": {
+        "id": {
+          "name": "Finding",
+          "description": "Finding id."
+        },
+        "status": {
+          "name": "State",
+          "description": "offen, erledigt, ignoriert or spaeter."
+        },
+        "von": {
+          "name": "From",
+          "description": "Domain of the integration."
+        },
+        "von_name": {
+          "name": "From (name)",
+          "description": "Name of the integration."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Optional."
+        }
+      }
+    },
+    "verbund_suchen": {
+      "name": "Network: find contracts",
+      "description": "For the hub: contracts matching references of other integrations (contract number, Paperless document) – read only.",
+      "fields": {
+        "bezuege": {
+          "name": "References",
+          "description": "List like [\"vertragsnr:1234567890\"]."
+        }
+      }
     }
   }
 }

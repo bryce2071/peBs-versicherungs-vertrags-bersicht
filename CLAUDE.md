@@ -57,3 +57,18 @@
 - Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
   (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
   selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
+
+## peBs-Verbund (ab 1.25.0)
+
+- Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). `verbund.py` (ohne HA):
+  Bezüge je Befund aus seinen Verträgen (`vertragsnr:` nur Buchstaben/Ziffern groß, `paperless:` der Dokumente,
+  schwach `haendler:` Versicherer), Thema = Regel, außer `preis` → `preiserhoehung` (wie „Teurer: …“ in peBs
+  Kontoauszüge – dieselbe Beitragserhöhung wird gemeinsam erledigt), Stand (`gewollt`/`geaendert` = erledigt, Notiz =
+  offen, aus der Zentrale gesetzt mit `antwort.verbund`), `suchen` (Verträge zu `vertragsnr:`/`paperless:`).
+  Koordinator: `b["bezuege"]` nach `pruefung.pruefen`, Dienste `verbund_eintraege`, `verbund_status`
+  (`async_verbund_status`: erledigt/ignoriert → Antwort `gewollt` mit `verbund`; offen nimmt nur zurück, was die
+  Zentrale gesetzt hat), `verbund_suchen`; eigene Antworten meldet `_verbund_melden` an `pebs_assistent.verbund_status`,
+  nach jeder Auswertung Ereignis `pebs_verbund_geaendert`. Karte: gemeinsamer Baustein `PebsVerbund` (gleich in allen
+  peBs-Karten, nach „Weitergeben“) unter jedem Befund (`_verbundBefund`) und im aufgeklappten Vertrag
+  (`_vertragBezuege`), Marke „Erledigt in … am …“, Sprung `?pebs_befund=<id>` / `?pebs_vertrag=<id>`
+  (`_sprungLesen`, `_sprungAusfuehren` – wartet auf die Daten). Test: `tests/test_verbund.py`.

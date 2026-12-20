@@ -41,12 +41,16 @@ from .const import (
     DIENST_PROBELAUF,
     DIENST_ROLLE,
     DIENST_TARIF_TEXT,
+    DIENST_VERBUND_EINTRAEGE,
+    DIENST_VERBUND_STATUS,
+    DIENST_VERBUND_SUCHEN,
     DIENST_VERTRAG,
     DIENST_VERTRAG_ANLEGEN,
     DIENST_VERTRAG_LOESCHEN,
     DOMAIN,
     KARTE_URL,
     STATIC_URL,
+    VERBUND_STATUS,
     VERSION,
 )
 from .datei import DateiAnsicht
@@ -113,6 +117,11 @@ SCHEMA_AUFTRAG_SPEICHERN = vol.Schema({
     vol.Optional("vorschlaege"): vol.Any(None, list), vol.Optional("quellen"): vol.Any(None, list),
 }, extra=vol.REMOVE_EXTRA)
 SCHEMA_DOKUMENT_LESEN = vol.Schema({vol.Required("dokument"): cv.string})
+SCHEMA_VERBUND_STATUS = vol.Schema({
+    vol.Required("id"): cv.string, vol.Required("status"): vol.In(VERBUND_STATUS),
+    vol.Optional("von", default=""): cv.string, vol.Optional("von_name"): cv.string, vol.Optional("notiz"): cv.string,
+})
+SCHEMA_VERBUND_SUCHEN = vol.Schema({vol.Required("bezuege"): vol.All(cv.ensure_list, [cv.string], vol.Length(max=300))})
 SCHEMA_PROBE = vol.All(
     cv.has_at_least_one_key("text", "dokument"),
     vol.Schema({vol.Optional("text"): cv.string, vol.Optional("titel", default=""): cv.string,
@@ -218,6 +227,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _dokument_lesen(call: ServiceCall) -> ServiceResponse:
         return await _uebersicht(hass).rueckfragen.async_dokument_lesen(dict(call.data))
 
+    async def _verbund_eintraege(call: ServiceCall) -> ServiceResponse:
+        return _uebersicht(hass).verbund_eintraege()
+
+    async def _verbund_status(call: ServiceCall) -> ServiceResponse:
+        d = call.data
+        return await _uebersicht(hass).async_verbund_status(d["id"], d["status"], d.get("von") or "",
+                                                            d.get("von_name"), d.get("notiz"))
+
+    async def _verbund_suchen(call: ServiceCall) -> ServiceResponse:
+        return _uebersicht(hass).verbund_suchen(list(call.data["bezuege"]))
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -239,6 +259,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_AUFTRAG_SPEICHERN, _auftrag_speichern, SCHEMA_AUFTRAG_SPEICHERN, optional)
     anmelden(DIENST_DOKUMENT_LESEN, _dokument_lesen, SCHEMA_DOKUMENT_LESEN, SupportsResponse.ONLY)
     anmelden(DIENST_TARIF_TEXT, _tarif_text, SCHEMA_TARIF_TEXT, SupportsResponse.ONLY)
+    anmelden(DIENST_VERBUND_EINTRAEGE, _verbund_eintraege, None, SupportsResponse.ONLY)
+    anmelden(DIENST_VERBUND_STATUS, _verbund_status, SCHEMA_VERBUND_STATUS, optional)
+    anmelden(DIENST_VERBUND_SUCHEN, _verbund_suchen, SCHEMA_VERBUND_SUCHEN, SupportsResponse.ONLY)
     # Dateien aus Synology Drive per Link öffnen
     hass.http.register_view(DateiAnsicht())
     return True
