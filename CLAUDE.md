@@ -75,3 +75,10 @@
   peBs-Karten, nach „Weitergeben“) unter jedem Befund (`_verbundBefund`) und im aufgeklappten Vertrag
   (`_vertragBezuege`), Marke „Erledigt in … am …“, Sprung `?pebs_befund=<id>` / `?pebs_vertrag=<id>`
   (`_sprungLesen`, `_sprungAusfuehren` – wartet auf die Daten). Test: `tests/test_verbund.py`.
+
+## Zeitgeber erst nach dem Start (ab 1.26.2, gemeinsamer Baustein)
+
+- `nach_start.py` ist in allen peBs-Integrationen gleich (Änderungen überall mitziehen): `async_call_later` und
+  `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
+  prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
+  angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf.

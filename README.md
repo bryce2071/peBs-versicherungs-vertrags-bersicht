@@ -16,6 +16,9 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 > Sachliche Übersicht mit Quellen – **keine Versicherungs-, Anlage- oder Steuerberatung**. Richtwerte und
 > Steuerwerte stehen mit Stand und Quelle in `wissen.py`.
 
+> **Start von Home Assistant (ab 1.26.2):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Funktionen
 
 - **Dokumente lesen:** Volltextsuche in Paperless-ngx (Zugang aus der vorhandenen Integration), optional PDFs aus
