@@ -103,6 +103,8 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
 - **Springen:** In der Übersicht führt ein Tipp auf einen der wichtigsten offenen Befunde in die Prüfung – der Befund
   steht bündig oben unter der Kopfleiste von Home Assistant und ist kurz umrandet. Der Sprung zu einem Vertrag landet
   ebenso unter der Kopfleiste.
+- **Bereiche in der Prüfung (ab 1.27):** „Wichtig“, „Prüfen“ und „Hinweise“ sind farbig hinterlegte Bereiche mit ihrer
+  Anzahl in Orange; oben steht, wie sich die Zahl am Reiter darauf aufteilt – antippen springt zum Bereich.
 - **Prüfung (Befunde):** zwei Kfz-Verträge für ein Fahrzeug, doppelt versicherte Sparten, verzichtbare Bausteine
   (z. B. Glas), Beitrag über Richtwerten (Stiftung Warentest, Finanztip …), Preissprünge im Vergleich zu
   Anpassungsfaktor, Kfz-Index und Inflation, Sonderkündigungsrecht mit Frist, Ratenzuschlag bei unterjähriger

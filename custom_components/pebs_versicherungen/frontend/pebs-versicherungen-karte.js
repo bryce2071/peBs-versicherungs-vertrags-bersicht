@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.26.2";
+const VERSION = "1.27.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -2570,6 +2570,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Eigene Angaben trägst du im Vertrag ein; leere Felder bedeuten „aus den Dokumenten“. Ganz unten legst du einen Vertrag oder ein Konto ohne Dokument an.",
       ],
       pruefung: [
+        "<b>Bereiche und Zahlen (neu in 1.27):</b> Jeder Bereich hat eine eigene Hintergrundfarbe und einen farbigen Rand links – rot „Wichtig“, orange „Prüfen“, grau „Hinweise“, hellblau die Rückfragen an Claude. Die orange Zahl neben der Überschrift sagt, wie viele Befunde dort offen sind. Oben steht die Aufteilung („… offen = Wichtig + Prüfen + Hinweise“): zusammen genau die Zahl am Reiter „Prüfung“ und oben am Tab, und sie zählt links bei „Finanzen“ mit. Antippen springt zum Bereich. Beantwortete Befunde zählen nicht mehr mit.",
         "Aus der Übersicht kommst du per Tipp auf einen Befund direkt hierher – er steht dann ganz oben und ist kurz umrandet.",
         "Befunde nach Wichtig, Prüfen und Hinweise – etwa doppelte Verträge, verzichtbare Bausteine, Beitrag über Richtwerten, Preissprünge, Sonderkündigungsrecht, fehlender Schutz –, jeweils mit Quelle und geschätzter Ersparnis.",
         "Beantworten: „Ist so gewollt“, „Habe ich geändert“ oder eine Notiz. Beantwortete Befunde stehen darunter, erledigte im Verlauf.",
@@ -2703,6 +2704,11 @@ class PebsVersicherungenKarte extends HTMLElement {
       const ziel = this.shadowRoot.querySelector(`[data-vertrag="${CSS.escape(el.dataset.id)}"]`);
       if (ziel) this._scrollZu(ziel);
       return;
+    }
+    if (a === "zu-gruppe") {
+      const ziel = this.shadowRoot.querySelector(`[data-gruppe="${el.dataset.id}"]`);
+      if (ziel) this._scrollZu(ziel);
+      return undefined;
     }
     if (a === "zu-befund") return this._zuBefund(el.dataset.befund);
     if (a === "zu-fsa-inhaber") {
@@ -3991,10 +3997,14 @@ class PebsVersicherungenKarte extends HTMLElement {
     const gruppen = [["hoch", "Wichtig"], ["mittel", "Prüfen"], ["info", "Hinweise"]];
     const offen = (pr.befunde || []).filter((b) => b.offen);
     const erledigt = (pr.befunde || []).filter((b) => !b.offen);
-    let s = `<div class="hinweis">${esc(pr.hinweis)} Sparpotenzial gesamt: <b>${eur0(pr.sparpotenzial)}</b> pro Jahr (offene Befunde, je Vertrag höchstens dessen Beitrag).</div>${this._rueckfragenKopf()}`;
-    for (const [k, t] of gruppen) {
-      const liste = offen.filter((b) => b.schwere === k);
-      if (liste.length) s += `<h3>${t} (${liste.length})</h3>${liste.map((b) => this._befund(b)).join("")}`;
+    const teile = gruppen.map(([k, t]) => [k, t, offen.filter((b) => b.schwere === k)]).filter(([, , liste]) => liste.length);
+    const marke = (k) => `<ha-icon icon="${SCHWERE_ICON[k]}"></ha-icon>`;
+    // Aufteilung der Zahl am Reiter: 23 offen = 2 Wichtig + 10 Prüfen + 11 Hinweise; antippen springt zum Bereich
+    const summe = teile.length ? `<div class="g-summe"><span class="g-gesamt"><span class="g-zahl">${offen.length}</span> offen =</span>${teile.map(([k, t, liste], i) =>
+      `${i ? '<span class="g-plus">+</span>' : ""}<button class="g-chip" style="--f:${STATUS_FARBE[k]}" data-aktion="zu-gruppe" data-id="${k}" title="Zum Bereich „${t}“ springen">${marke(k)}<span>${t}</span><span class="g-zahl">${liste.length}</span></button>`).join("")}</div>` : "";
+    let s = `<div class="hinweis">${esc(pr.hinweis)} Sparpotenzial gesamt: <b>${eur0(pr.sparpotenzial)}</b> pro Jahr (offene Befunde, je Vertrag höchstens dessen Beitrag).</div>${summe}${this._rueckfragenKopf()}`;
+    for (const [k, t, liste] of teile) {
+      s += `<section class="gruppe" style="--f:${STATUS_FARBE[k]}" data-gruppe="${k}"><h3>${marke(k)}<span>${t}</span><span class="g-zahl" title="${liste.length} offen">${liste.length}</span></h3>${liste.map((b) => this._befund(b)).join("")}</section>`;
     }
     if (erledigt.length) s += `<details class="erledigt-liste"><summary>Beantwortet (${erledigt.length})</summary>${erledigt.map((b) => this._befund(b)).join("")}</details>`;
     const verlauf = this._d.befund_verlauf || [];
@@ -4602,6 +4612,13 @@ class PebsVersicherungenKarte extends HTMLElement {
       .chip { font-size: 11px; border-radius: 10px; padding: 0 6px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; }
       .st-aktiv { color: ${STATUS_FARBE.gut}; border-color: ${STATUS_FARBE.gut}; } .st-unklar, .st-unbestaetigt { color: ${STATUS_FARBE.mittel}; border-color: ${STATUS_FARBE.mittel}; }
       .befund { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 6px 0; transition: box-shadow .4s; }
+      .gruppe { background: color-mix(in srgb, var(--f) ${dunkel ? 16 : 11}%, var(--flaeche)); border: 1px solid color-mix(in srgb, var(--f) 40%, transparent); border-left: 6px solid var(--f); border-radius: 12px; padding: 10px 12px; margin: 22px 0; }
+      .gruppe > h3 { display: flex; align-items: center; gap: 8px; font-size: 17px; margin: 0 0 8px; } .gruppe > h3 ha-icon { --mdc-icon-size: 22px; color: var(--f); flex: none; }
+      .gruppe > .befund { background: var(--flaeche); margin: 8px 0 0; }
+      .g-zahl { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 1; flex: none; background: var(--accent-color, #ff9800); color: var(--text-accent-color, #fff); }
+      .g-summe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0; font-size: 14px; } .g-gesamt { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; } .g-plus { color: var(--ink2); }
+      .g-chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); background: color-mix(in srgb, var(--f) ${dunkel ? 16 : 11}%, var(--flaeche)); border: 1px solid color-mix(in srgb, var(--f) 40%, transparent); border-radius: 18px; padding: 5px 10px; }
+      .g-chip ha-icon { --mdc-icon-size: 18px; color: var(--f); }
       .befund.sprung { cursor: pointer; } .befund.sprung:hover { background: var(--secondary-background-color, rgba(0,0,0,.04)); }
       .befund.kurz .pfeil { margin-left: auto; flex: none; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
       .befund.ziel, .dok.ziel, .wissen.ziel, .frist-zeile.ziel { box-shadow: 0 0 0 2px var(--akzent); } .dok.ziel, .frist-zeile.ziel { border-radius: 10px; }

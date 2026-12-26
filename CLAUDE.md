@@ -47,6 +47,13 @@
 - Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann werden alle Dokumente neu gelesen.
 - Zahlen in `wissen.py` (Richtwerte, Steuerwerte, Garantiezins, Verbraucherpreisindex) immer mit Quelle und Stand pflegen; Texte sachlich, keine Produktempfehlungen.
 
+## Bereiche und Zahlen in der Prüfung (ab 1.27.0)
+
+- `_tab_pruefung`: je Schwere ein `section.gruppe` (Farbe `--f` aus `STATUS_FARBE`) mit Anzahl `.g-zahl` und oben die
+  Aufteilung `.g-summe` (Sprung `zu-gruppe`). Die Summe muss `sensor.pebs_versicherungen_offene_befunde` entsprechen –
+  dieselbe Zahl zeigt „peBs Menü-Zahlen“ (`www/peBs-menue-zahlen/`) im Menü, am Tab und am Reiter. `.g-zahl` sieht aus wie
+  dort Orange; nicht `.zahl` nennen, das färbt „peBs Menü-Zahlen“ grau.
+
 ## Position halten (gemeinsamer Baustein)
 
 - `PebsPosition` steht vor den übrigen gemeinsamen Bausteinen und ist in allen peBs-Karten gleich (zuletzt aus peBs
