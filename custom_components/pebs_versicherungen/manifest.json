@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht/issues",
   "requirements": ["pypdf>=4.0.0"],
   "single_config_entry": true,
-  "version": "1.43.0"
+  "version": "1.44.0"
 }
