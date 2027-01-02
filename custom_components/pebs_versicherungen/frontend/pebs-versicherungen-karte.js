@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.41.1";
+const VERSION = "1.42.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -92,6 +92,14 @@ const datum = (iso) => {
   return s.length === 10 ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s;
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Groß ansehen, zoomen und drucken in der gemeinsamen Ansicht des peBs Assistenten (ab dessen 1.122.0; gleich in allen
+   peBs-Karten): Merkmal für einen Link, Knopf oder ein Bild, den Tipp fängt der Assistent ab. Ohne ihn bleibt ein Link ein
+   gewöhnlicher Link. pebsPaperless: Merkmal für einen Link nach Paperless. */
+const pebsAnsehen = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
+const pebsPaperless = (link, titel) => {
+  const m = /\/documents\/(\d+)\/(?:details|preview)/.exec(link || "");
+  return m ? pebsAnsehen({ paperless_id: Number(m[1]), titel: titel || `Paperless #${m[1]}`, link }) : "";
+};
 // Was du früher zur selben Sache geantwortet hast (lernen.py)
 const wissenHtml = (x) => (x?.wissen?.satz ? `<p class="pebs-wissen"><ha-icon icon="mdi:school-outline"></ha-icon><span>${esc(x.wissen.satz)}</span></p>` : "");
 // Kurzform eines Dokumentschlüssels für den Link (base64url, wie vertraege.datei_id)
@@ -3013,10 +3021,17 @@ class PebsVersicherungenKarte extends HTMLElement {
     }));
   }
 
+  /* ab 1.42: Datei aus Synology Drive in der gemeinsamen Ansicht (ansehen, zoomen, drucken) – was sie zeigen kann; Word,
+     Excel und Ähnliches öffnen weiter wie bisher (_dateiOeffnen) */
+  _ansehenDatei(dk) {
+    const k = String(dk.schluessel || "");
+    return /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(k) ? pebsAnsehen({ pfad: `/api/${DOMAIN}/datei/${b64url(k)}/${sicherName(k)}`, titel: dk.titel }) : "";
+  }
+
   _dateiTitel(dk) {
-    if (dk.url) return `<a href="${esc(dk.url)}" target="_blank" rel="noopener">${esc(dk.titel)}</a>`;
+    if (dk.url) return `<a href="${esc(dk.url)}" target="_blank" rel="noopener"${pebsPaperless(dk.url, dk.titel)}>${esc(dk.titel)}</a>`;
     const link = this._links[dk.schluessel];
-    return link ? `<a href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}">${esc(dk.titel)}</a>` : esc(dk.titel);
+    return link ? `<a href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}"${this._ansehenDatei(dk)}>${esc(dk.titel)}</a>` : esc(dk.titel);
   }
 
   // Ordner in Synology Drive – mit Link ebenfalls zum Öffnen der Datei
@@ -3026,7 +3041,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     const inhalt = `<ha-icon icon="mdi:folder-outline"></ha-icon><span>Synology Drive: ${esc(ordner)}</span>`;
     const link = this._links[dk.schluessel];
     return link
-      ? `<a class="pfad" href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}" title="Datei öffnen">${inhalt}<ha-icon class="oeffnen" icon="mdi:open-in-new"></ha-icon></a>`
+      ? `<a class="pfad" href="${esc(link.pfad)}" target="_blank" rel="noopener" data-aktion="datei" data-dok="${esc(dk.schluessel)}" data-titel="${esc(dk.titel)}"${this._ansehenDatei(dk)} title="Datei öffnen">${inhalt}<ha-icon class="oeffnen" icon="mdi:open-in-new"></ha-icon></a>`
       : `<div class="pfad">${inhalt}</div>`;
   }
 
@@ -3247,6 +3262,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>„Stimmt nicht“ und eigene Antworten (neu in 1.39):</b> In der Auswahl „Zustand“ gibt es unter „abschließen“ jetzt <b>stimmt nicht</b> – für Hinweise, die falsch sind. Der Hinweis ist damit abgeschlossen, ohne dass etwas zu tun war; schreib in die Notiz, was wirklich war. Über das Suchfeld der Liste („Suchen oder neu …“) kannst du auch eine <b>eigene Antwort</b> eintippen, z. B. „ist längst bezahlt“: Die Integration liest daraus den passenden Zustand (erledigt, stimmt nicht, später …); erkennt sie nichts, steht der Hinweis auf „zu klären“ und zeigt deinen Text. Eigene Antworten stehen danach unter „eigene Antworten“ in der Liste, solange ein Hinweis sie trägt. Im Persönlichen Assistenten steht dafür unter „Anders beantworten …“ der Zustand „stimmt nicht“ und das Feld „Eigene Antwort“. Gespeichert bleibt eine Antwort so lange wie der Hinweis selbst.",
       "<b>Zustand als helles Feld mit Liste (neu in 1.37):</b> Der Zustand eines Eintrags ist kein Auswahlfeld des Geräts mehr, sondern ein helles Feld mit dem jetzigen Zustand und einem Pfeil – so wie „Gerätekategorie“ in der Geräteverwaltung und „Stand“ in der Hausanalyse. Antippen klappt direkt darunter die Liste auf: der jetzige Zustand ist blau hinterlegt, oben grenzt ein Suchfeld die Liste ein (die Tastatur geht erst auf, wenn du hineintippst). Eine Zeile antippen speichert sofort wie bisher; noch einmal aufs Feld tippen klappt die Liste ohne Änderung zu.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
+      "<b>Groß ansehen und drucken (neu in 1.42):</b> Dokumente zu einem Vertrag (aus Paperless und aus Synology Drive) öffnen beim Antippen gleich hier groß statt in einem neuen Fenster; „In Paperless“ steht in der Ansicht. Word- und Excel-Dateien öffnen wie bisher. Dort gibt es Plus und Minus, zwei Finger zum Zoomen und „Drucken“: Das schickt es direkt an den Drucker zu Hause (Schwarzweiß voreingestellt; Farbe, Seiten und Exemplare wählst du vorher), gespeichert wird nichts. Das Kreuz oder die Zurück-Taste schließt die Ansicht, du bist wieder an derselben Stelle. Braucht den peBs Assistenten (ab 1.122).",
       "<b>Zuletzt aktualisiert (neu in 1.29):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Aktualisieren:</b> Drückst du oben „Aktualisieren“, dreht sich das ⟳ und ein Lichtstreifen läuft über den Knopf („Wird aktualisiert …“), bis alle Dokumente neu geholt und geprüft sind. Danach steht dort kurz „Aktualisiert“ mit ✓ (grün) – klappt es nicht, „Nicht aktualisiert“ (rot) mit dem Grund darunter. Holt die Integration gerade von selbst Dokumente (Zeitplan), dreht sich der Knopf ebenfalls.",
       "<b>Ansicht bleibt stehen (neu in 1.22):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
@@ -3742,7 +3758,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     if (q.paperless_id) {
       const url = this._paperlessUrl(q.paperless_id);
       const titel = esc(q.titel || `Paperless #${q.paperless_id}`);
-      return url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${titel}</a>` : titel;
+      return url ? `<a href="${esc(url)}" target="_blank" rel="noopener"${pebsPaperless(url, q.titel)}>${titel}</a>` : titel;
     }
     return esc(q.titel || "");
   }
