@@ -556,3 +556,7 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   vorher. Stellen: `_dateiTitel`, `_dateiPfad`, `_quelleLink`; `_ansehenDatei` nur für PDF, Bilder und Text.
 - Neue Stellen, die eine Datei zeigen oder öffnen, ebenso bauen – nicht mit `window.open` auf eine Datei. Ausdrückliche
   Knöpfe „In Paperless“ und „Öffnen“ bleiben.
+- Liste drucken ab 1.43.0 (Wunsch des Nutzers vom 2.1.2027; vorher `window.open` + `print()`, ging in der App nicht): `_drucken()` baut
+  `html` (Überschriften, Absätze, `ul`, Tabellen mit `<thead>` – ohne eigenes CSS) und gibt es an `pebsListe` →
+  `window.pebsAssistent.liste(hass, { titel, html, quer })` (Assistent ab 1.124.0). Die Ansicht setzt daraus Seiten (Kopf der Tabelle
+  und „Seite x von y“ auf jeder) und öffnet gleich die Druckangaben. Ohne den Assistenten bleibt das Browserfenster.

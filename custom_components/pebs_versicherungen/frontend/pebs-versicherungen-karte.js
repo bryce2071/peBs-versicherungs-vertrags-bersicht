@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.42.0";
+const VERSION = "1.43.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -96,6 +96,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
    peBs-Karten): Merkmal für einen Link, Knopf oder ein Bild, den Tipp fängt der Assistent ab. Ohne ihn bleibt ein Link ein
    gewöhnlicher Link. pebsPaperless: Merkmal für einen Link nach Paperless. */
 const pebsAnsehen = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
+/* Liste drucken (ab peBs Assistent 1.124.0, gleich in allen peBs-Karten mit einer Druck-Liste): Seiten in der gemeinsamen
+   Ansicht, gleich mit den Druckangaben – geht auch in der App. Ohne den Assistenten false: dann das Browserfenster. */
+const pebsListe = (hass, o) => {
+  const pa = window.pebsAssistent;
+  if (typeof pa?.liste !== "function" || !pa.da(hass)) return false;
+  pa.liste(hass, o);
+  return true;
+};
 const pebsPaperless = (link, titel) => {
   const m = /\/documents\/(\d+)\/(?:details|preview)/.exec(link || "");
   return m ? pebsAnsehen({ paperless_id: Number(m[1]), titel: titel || `Paperless #${m[1]}`, link }) : "";
@@ -3021,8 +3029,8 @@ class PebsVersicherungenKarte extends HTMLElement {
     }));
   }
 
-  /* ab 1.42: Datei aus Synology Drive in der gemeinsamen Ansicht (ansehen, zoomen, drucken) – was sie zeigen kann; Word,
-     Excel und Ähnliches öffnen weiter wie bisher (_dateiOeffnen) */
+  /* ab 1.42: Datei aus Synology Drive in der gemeinsamen Ansicht (ansehen, zoomen, drucken) – was sie zeigen kann;
+     alles andere öffnet wie bisher (_dateiOeffnen) */
   _ansehenDatei(dk) {
     const k = String(dk.schluessel || "");
     return /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(k) ? pebsAnsehen({ pfad: `/api/${DOMAIN}/datei/${b64url(k)}/${sicherName(k)}`, titel: dk.titel }) : "";
@@ -3262,7 +3270,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>„Stimmt nicht“ und eigene Antworten (neu in 1.39):</b> In der Auswahl „Zustand“ gibt es unter „abschließen“ jetzt <b>stimmt nicht</b> – für Hinweise, die falsch sind. Der Hinweis ist damit abgeschlossen, ohne dass etwas zu tun war; schreib in die Notiz, was wirklich war. Über das Suchfeld der Liste („Suchen oder neu …“) kannst du auch eine <b>eigene Antwort</b> eintippen, z. B. „ist längst bezahlt“: Die Integration liest daraus den passenden Zustand (erledigt, stimmt nicht, später …); erkennt sie nichts, steht der Hinweis auf „zu klären“ und zeigt deinen Text. Eigene Antworten stehen danach unter „eigene Antworten“ in der Liste, solange ein Hinweis sie trägt. Im Persönlichen Assistenten steht dafür unter „Anders beantworten …“ der Zustand „stimmt nicht“ und das Feld „Eigene Antwort“. Gespeichert bleibt eine Antwort so lange wie der Hinweis selbst.",
       "<b>Zustand als helles Feld mit Liste (neu in 1.37):</b> Der Zustand eines Eintrags ist kein Auswahlfeld des Geräts mehr, sondern ein helles Feld mit dem jetzigen Zustand und einem Pfeil – so wie „Gerätekategorie“ in der Geräteverwaltung und „Stand“ in der Hausanalyse. Antippen klappt direkt darunter die Liste auf: der jetzige Zustand ist blau hinterlegt, oben grenzt ein Suchfeld die Liste ein (die Tastatur geht erst auf, wenn du hineintippst). Eine Zeile antippen speichert sofort wie bisher; noch einmal aufs Feld tippen klappt die Liste ohne Änderung zu.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
-      "<b>Groß ansehen und drucken (neu in 1.42):</b> Dokumente zu einem Vertrag (aus Paperless und aus Synology Drive) öffnen beim Antippen gleich hier groß statt in einem neuen Fenster; „In Paperless“ steht in der Ansicht. Word- und Excel-Dateien öffnen wie bisher. Dort gibt es Plus und Minus, zwei Finger zum Zoomen und „Drucken“: Das schickt es direkt an den Drucker zu Hause (Schwarzweiß voreingestellt; Farbe, Seiten und Exemplare wählst du vorher), gespeichert wird nichts. Das Kreuz oder die Zurück-Taste schließt die Ansicht, du bist wieder an derselben Stelle. Braucht den peBs Assistenten (ab 1.122).",
+      "<b>Groß ansehen und drucken (neu in 1.42):</b> Dokumente zu einem Vertrag (aus Paperless und aus Synology Drive) öffnen beim Antippen gleich hier groß statt in einem neuen Fenster; „In Paperless“ steht in der Ansicht. Dort gibt es Plus und Minus, zwei Finger zum Zoomen und „Drucken“: Das schickt es direkt an den Drucker zu Hause (Schwarzweiß voreingestellt; Farbe, Seiten und Exemplare wählst du vorher), gespeichert wird nichts. Das Kreuz oder die Zurück-Taste schließt die Ansicht, du bist wieder an derselben Stelle. Braucht den peBs Assistenten (ab 1.122).",
       "<b>Zuletzt aktualisiert (neu in 1.29):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Aktualisieren:</b> Drückst du oben „Aktualisieren“, dreht sich das ⟳ und ein Lichtstreifen läuft über den Knopf („Wird aktualisiert …“), bis alle Dokumente neu geholt und geprüft sind. Danach steht dort kurz „Aktualisiert“ mit ✓ (grün) – klappt es nicht, „Nicht aktualisiert“ (rot) mit dem Grund darunter. Holt die Integration gerade von selbst Dokumente (Zeitplan), dreht sich der Knopf ebenfalls.",
       "<b>Ansicht bleibt stehen (neu in 1.22):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
@@ -3276,7 +3284,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Kacheln für die Beiträge im Jahr (davon Versicherungen), das Sparpotenzial, offene Befunde, das Vorsorge- und Sparvermögen und die nächste Frist.",
         "Darunter die Beiträge je Kategorie und die wichtigsten offenen Befunde.",
         "Einen Befund antippen: Die Karte springt in den Tab Prüfung, der Befund steht bündig oben unter der Kopfleiste und ist kurz farbig umrandet.",
-        "Das Drucker-Symbol oben druckt die Übersicht.",
+        "Das Drucker-Symbol oben zeigt die Übersicht als Seiten und druckt sie direkt auf deinem Drucker (neu in 1.43) – auch aus der App am Handy.",
       ],
       vertraege: [
         "Filter nach Status (laufend, alle …), Person und Kategorie.",
@@ -3347,7 +3355,7 @@ class PebsVersicherungenKarte extends HTMLElement {
         "Von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint, sobald du die Auswahl änderst. Übersichten lassen sich nur ignorieren.",
         "Ein Dokument, in dem keine Vertragsdaten zu lesen sind, gehört zu dem Vertrag, dessen Nummer im Titel bzw. Dateinamen steht (z. B. „Police 4711000 001.pdf“) – das passiert von selbst.",
         "<b>Dateien aus Synology Drive öffnen:</b> Den Namen oder die Ordnerzeile „Synology Drive: …“ (mit Pfeil) antippen. Im Browser öffnet sich die Datei in einem neuen Tab; in der Android-App von Home Assistant leitet die Karte auf die Datei – die App zeigt sie im Browser des Handys oder lädt sie herunter (siehe Benachrichtigungen), Home Assistant bleibt offen; dabei steht oben kurz „… wird geöffnet“. Nur für Administratoren und nur für Dateien, die die Integration selbst gelesen hat; der Link gilt 6 Stunden und wird von selbst erneuert.",
-        "Passiert beim Antippen nichts, läuft meist noch die alte Ansicht – dann oben „Neu laden“ antippen (bzw. „Cache leeren“ in der Seitenleiste). Drucken braucht ein neues Fenster und geht daher nur im Browser, nicht in der App.",
+        "Passiert beim Antippen nichts, läuft meist noch die alte Ansicht – dann oben „Neu laden“ antippen (bzw. „Cache leeren“ in der Seitenleiste). Drucken geht ab 1.43 auch in der App – dafür braucht es den peBs Assistenten ab 1.124.",
         "Welche Ordner in Synology Drive gelesen werden, sagt peBs Ordnerstruktur (siehe „Wichtig zu wissen“) – auch in einem gemeinsamen Ordner, der dort noch keine Struktur hat. Bei den Quellen steht je Ordner, woher er kommt.",
         "<b>Frage an Claude</b> unter einem Dokument: Claude bekommt den Text des Dokuments und die zugeordneten Verträge (bei einer Übersicht nur kurz) und antwortet beim Dokument – z. B. was drinsteht, ob etwas zu tun ist und bis wann. Oben „Frage an Claude zu den Dokumenten“ für alle zusammen (Titel, Datum, Art, Zuordnung). Alle Rückfragen stehen auch in der Prüfung.",
         "<b>Kopieren</b> und <b>Teilen</b> (weiterleiten an eine App, z. B. WhatsApp oder E-Mail) geben Titel, Datum, Art, Versicherer, Verträge und den Link zu Paperless bzw. den Ordner in Synology Drive weiter – die Datei selbst nicht: dafür das Dokument öffnen und dort teilen. <b>Als Aufgabe</b> legt in peBs Familienaufgaben eine Aufgabe „Dokument: …“ mit diesen Angaben an.",
@@ -5512,12 +5520,15 @@ class PebsVersicherungenKarte extends HTMLElement {
   _drucken() {
     const d = this._d; if (!d) return;
     const zeilen = (d.vertraege || []).filter((v) => !["beendet"].includes(v.status)).map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.versicherer || "")}</td><td>${esc(v.nummer || "")}</td><td>${esc((v.personen_namen || []).join(", "))}</td><td>${esc(STATUS_TEXT[v.status] || v.status)}</td><td style="text-align:right">${v.jahresbeitrag !== null && v.jahresbeitrag !== undefined ? eur(v.jahresbeitrag) : "–"}</td><td>${v.kuendigen_bis ? datum(v.kuendigen_bis) : ""}</td></tr>`).join("");
+    const titel = `Versicherungen und Verträge – Stand ${datum(d.stand)}`;
+    const html = `<h1>${esc(titel)}</h1><table><thead><tr><th>Vertrag</th><th>Versicherer</th><th>Nummer</th><th>Personen</th><th>Status</th><th style="text-align:right">Beitrag/Jahr</th><th>kündigen bis</th></tr></thead><tbody>${zeilen}</tbody></table><p>Summe: ${eur(d.diagramme.summen.jahresbeitraege)} pro Jahr</p>`;
+    if (pebsListe(this._hass, { titel, html, quer: true })) return;
     const w = window.open("", "_blank");
     if (!w) {
-      this._meldung("Zum Drucken braucht es ein neues Fenster – das lässt diese Ansicht (z. B. die App) nicht zu. Bitte Home Assistant dafür im Browser öffnen.");
+      this._meldung("Zum Drucken braucht es den peBs Assistenten ab 1.124 oder ein neues Fenster – das lässt diese Ansicht (z. B. die App) nicht zu. Bitte Home Assistant dafür im Browser öffnen.");
       return;
     }
-    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Versicherungen und Verträge</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}h1{font-size:18px}</style></head><body><h1>Versicherungen und Verträge – Stand ${datum(d.stand)}</h1><table><thead><tr><th>Vertrag</th><th>Versicherer</th><th>Nummer</th><th>Personen</th><th>Status</th><th>Beitrag/Jahr</th><th>kündigen bis</th></tr></thead><tbody>${zeilen}</tbody></table><p>Summe: ${eur(d.diagramme.summen.jahresbeitraege)} pro Jahr</p></body></html>`);
+    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Versicherungen und Verträge</title><style>body{font:12px system-ui,sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}h1{font-size:18px}</style></head><body>${html}</body></html>`);
     w.document.close();
     w.focus();
     w.print();
