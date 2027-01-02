@@ -180,6 +180,8 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Langzeitverlauf (monatlich gespeichert). Jedes Diagramm mit Tooltip und Tabellenansicht, hell und dunkel.
 - **Fristen:** Kündigungsfristen zur Hauptfälligkeit, Sonderkündigung, neue Beiträge, Abläufe, Steuertermine,
   steuerfreie Krypto-Posten – auch als Kalender `calendar.pebs_versicherungen_fristen`.
+- **Kasten „Für dich“** (ab 1.46): Listen, die nur etwas zeigen, sagen in einem Satz, was sie sind, und darunter farbig, was das für
+  dich heißt – grün = nichts zu tun, blau = freiwillig, orange = eine Antwort fehlt, mit dem Weg dorthin.
 
 ## Installation
 

@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.45.1";
+const VERSION = "1.46.0";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -1854,6 +1854,46 @@ PebsAuswahl.CSS = `
   .pebs-aw-gruppe { font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; color:var(--secondary-text-color, #727272); padding:8px 8px 3px; }
 `;
 
+// ------------------------------------------------------------------ „Für dich“ (gleich in allen peBs-Karten)
+// Kasten unter jedem Abschnitt, der nur etwas auflistet: Was heißt das für mich? Drei Arten: „nichts“ = nichts zu tun
+// (grün), „kann“ = freiwillig (blau), „frage“ = wartet auf eine Antwort (orange, immer mit dem Weg dorthin). Davor steht
+// im Abschnitt ein Satz, was die Liste zeigt und woher sie kommt.
+// Einbinden: PebsFuerDich.anbinden(shadowRoot); im HTML: PebsFuerDich.html("nichts", "Nichts zu tun. …") – der Text ist
+// fertiges HTML, Namen aus Daten vorher mit esc() sichern.
+class PebsFuerDich {
+  static html(art, text) {
+    const a = PebsFuerDich.ARTEN[art] ? art : "nichts";
+    return `<div class="pebs-fd ${a}"><ha-icon icon="${PebsFuerDich.ARTEN[a]}"></ha-icon><div><b>Für dich:</b> ${text}</div></div>`;
+  }
+
+  static anbinden(wurzel) {
+    if (!wurzel || PebsFuerDich.gebunden.has(wurzel)) return;
+    PebsFuerDich.gebunden.add(wurzel);
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsFuerDich.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      // ältere Browser oder Tests ohne echtes DOM: der Text steht da, nur ohne Farbe
+    }
+  }
+
+  static stil() {
+    return `
+      .pebs-fd { display: flex; gap: 7px; align-items: flex-start; margin: 8px 0; padding: 6px 9px; border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--primary-text-color); background: rgba(67, 160, 71, .12); }
+      .pebs-fd > ha-icon { --mdc-icon-size: 17px; flex: none; margin-top: 1px; color: #43a047; }
+      .pebs-fd > div { min-width: 0; overflow-wrap: anywhere; }
+      .pebs-fd.kann { background: rgba(30, 136, 229, .12); }
+      .pebs-fd.kann > ha-icon { color: #1e88e5; }
+      .pebs-fd.frage { background: rgba(251, 140, 0, .15); }
+      .pebs-fd.frage > ha-icon { color: #fb8c00; }
+    `;
+  }
+}
+PebsFuerDich.ARTEN = { nichts: "mdi:check-circle-outline", kann: "mdi:pencil-outline", frage: "mdi:help-circle-outline" };
+PebsFuerDich.gebunden = new WeakSet();
+// ------------------------------------------------------------------ Ende „Für dich“
+
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
 // drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
@@ -3160,6 +3200,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     PebsPosition.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tooltip" });
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsFuerDich.anbinden(this.shadowRoot); // Kasten „Für dich“ unter Abschnitten, die nur etwas auflisten
     PebsAuswahl.anbinden(this.shadowRoot, 'select.st-wahl, select[name="sparte"]'); // helles Feld mit Liste
     PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsKlappen.anbinden(this.shadowRoot); // Doppelpfeil und Zeile „Zuklappen“ an allem Aufklappbaren
@@ -3519,6 +3560,7 @@ class PebsVersicherungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Kasten „Für dich“ (neu in 1.46):</b> Unter Abschnitten, die nur etwas auflisten, steht jetzt, was das für dich heißt. <b>Grün</b>: nichts zu tun. <b>Blau</b>: freiwillig, wenn du magst. <b>Orange</b>: Hier wartet eine Antwort von dir – mit dem Weg dorthin.",
       "<b>Claudes Vorschläge im Persönlichen Assistenten (neu in 1.36):</b> Schlägt Claude in einer Antwort auf deine Rückfrage etwas vor, übernimmst du das jetzt im peBs Assistenten unter „Zu entscheiden“: Gehört der Vorschlag zu einem offenen Befund, steht er dort als zusätzliche Antwort an diesem Befund („Claudes Vorschlag: …“); alle anderen stehen unter „Versicherungen & Verträge: Vorschläge von Claude“ mit „Übernehmen“ und „Nicht übernehmen“. Hier steht unter Claudes Antwort statt „Übernehmen“ der Knopf <b>Im Berater entscheiden</b>, der direkt dorthin springt. Gleichnamige Verträge stehen an einem Befund im Berater nur noch einmal.",
       "<b>Entscheiden im Persönlichen Assistenten (neu in 1.35):</b> Befunde beantwortest du nicht mehr hier, sondern im peBs Assistenten unter „Zu tun“ › „Zu entscheiden“ („Versicherungen & Verträge: Prüfung“ und „… Dokumente“). Im Reiter „Prüfung“ steht je Befund nur noch eine Zeile mit <b>Im Berater entscheiden</b> – der Tipp springt direkt zu genau diesem Eintrag; dort stehen Text, Tipp und die Antworten (Erledigt, Nichts zu tun, Anders beantworten … mit zu prüfen, zu klären, wartet auf Antwort, später, nein – mache ich nicht, ignoriert und Notiz; bei fehlender Zahlung auch „Läuft noch“ und „Ist beendet“). <b>Am Vertrag</b> (Reiter „Verträge“) bleiben die Markierungen „Wichtig“/„Prüfen“ und „keine Zahlung …“ als Anzeige stehen: Antippen springt zum Befund im Berater, und sobald er dort beantwortet ist, verschwinden sie auch am Vertrag. <b>Dokumente</b>, die eine Entscheidung brauchen, haben im Reiter „Dokumente“ statt der Auswahl den Knopf „Im Berater entscheiden“ (Vertrag wählen oder ignorieren); fragt schon ein Befund dasselbe, springt der Knopf zu ihm – jedes Thema steht im Berater nur einmal. <b>Hier bleiben:</b> eine Zuordnung nachträglich ändern, Verträge bearbeiten, Rückfragen an Claude. Ohne den Assistenten (oder mit einer Fassung vor 1.114) bleibt alles wie bisher in dieser Karte.",
       "<b>Sprung in den Berater – und genau dorthin zurück (neu mit peBs Assistent 1.126):</b> „Im Berater entscheiden“ und „Im Berater ansehen“ landen genau beim betroffenen Eintrag – auch wenn er dort schon zurückgestellt oder erledigt ist. Er ist umrandet und steht oben im Bild. Ebenso die Markierungen am Vertrag. „Zurück zu Versicherungen &amp; Verträge“ und die Zurück-Geste führen in denselben Reiter an dieselbe Stelle – mit allem, was dort aufgeklappt, gefiltert oder gesucht war. Ist der Eintrag im Berater inzwischen erledigt oder zurückgestellt, geht es hier beim nächsten weiter. Gemerkt wird das nur auf diesem Gerät.",
@@ -5347,7 +5389,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       });
       const y = 4 + sp.length * zh;
       svg += `<text x="${links - 8}" y="${y + 17}" class="achse fett" text-anchor="end">Summe</text><rect x="${links}" y="${y + 4}" width="${iw}" height="18" rx="4" class="summe"/><text x="${links + iw + 6}" y="${y + 17}" class="wert fett">${eur0(gesamt)}</text></svg>`;
-      teile.push(`<section><h3>Sparpotenzial nach Befund</h3><div class="unter">Summe der Einzelschätzungen; überschneiden sich Befunde eines Vertrags, zählt im Gesamtwert höchstens dessen Beitrag (${eur0(d.pruefung.sparpotenzial)}).</div>${svg}</section>`);
+      teile.push(`<section><h3>Sparpotenzial nach Befund</h3><div class="unter">Summe der Einzelschätzungen; überschneiden sich Befunde eines Vertrags, zählt im Gesamtwert höchstens dessen Beitrag (${eur0(d.pruefung.sparpotenzial)}).</div>${this._fuerDichSparen(sp)}${svg}</section>`);
     }
     // 6. Bewertung
     const stufen = {};
@@ -5359,7 +5401,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     });
     const stufenReihe = [["existenziell", "unverzichtbar"], ["pflicht", "gesetzlich"], ["wichtig", "wichtig"], ["sinnvoll", "sinnvoll"], ["situativ", "je nach Lebenslage"], ["verzichtbar", "eher verzichtbar"]];
     const zeilenB = stufenReihe.filter(([k]) => stufen[k]).map(([k, t], i) => ({ name: t, wert: stufen[k], farbe: this._farben[i] }));
-    if (zeilenB.length) teile.push(`<section><h3>Beiträge nach Notwendigkeit</h3><div class="unter">Einstufung nach Verbraucherzentrale/Stiftung Warentest – Bausteine einzeln, soweit die Aufteilung bekannt ist.</div>${this._balkenH(zeilenB)}</section>`);
+    if (zeilenB.length) teile.push(`<section><h3>Beiträge nach Notwendigkeit</h3><div class="unter">Einstufung nach Verbraucherzentrale/Stiftung Warentest – Bausteine einzeln, soweit die Aufteilung bekannt ist.</div>${PebsFuerDich.html("nichts", "Nichts zu tun. Das Diagramm zeigt nur, wofür dein Geld hingeht. „Eher verzichtbar“ heißt nicht, dass du kündigen musst – gibt es einen konkreten Vorschlag, steht er bei den Befunden.")}${this._balkenH(zeilenB)}</section>`);
     // 7. Langzeitverlauf (Monatsstände)
     const vl = Object.entries(d.verlauf || {});
     if (vl.length > 1) {
@@ -5372,6 +5414,16 @@ class PebsVersicherungenKarte extends HTMLElement {
     // 8. Fristen
     teile.push(`<section><h3>Fristen der nächsten 12 Monate</h3>${this._zeitleiste(dg.fristen || [])}</section>`);
     return teile.join("");
+  }
+
+  // „Für dich“ unter „Sparpotenzial“: Jeder Balken ist ein Befund – offene führen direkt zur Antwort
+  _fuerDichSparen(sp) {
+    const offen = sp.filter((p) => (this._d?.pruefung?.befunde || []).some((b) => b.id === p.befund && b.offen));
+    if (!offen.length) return PebsFuerDich.html("nichts", "Nichts zu tun. Zu allen Punkten hast du schon geantwortet.");
+    const eine = offen.length === 1;
+    return PebsFuerDich.html("frage", `${eine ? "Ein Vorschlag wartet" : `${offen.length} Vorschläge warten`} auf deine Antwort. Die Karte ändert an deinen Verträgen nichts; umstellen lässt du es beim Versicherer.${this._imBerater()
+      ? offen.map((p) => `<div class="klein" style="margin-top:6px">${esc(p.titel)} – ${eur(p.ersparnis)} im Jahr</div>${this._beraterKnopf("pruefung", p.befund)}`).join("")
+      : " Du findest sie im Reiter „Prüfung“."}`);
   }
 
   // ------------------------------------------------------------------ Tab: Fristen
