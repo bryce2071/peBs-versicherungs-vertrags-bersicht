@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.46.1"
+VERSION = "1.46.2"
 REPO = "https://github.com/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -149,6 +149,7 @@ IMAP_DOMAIN = "imap"
 PAPERLESS_SEITE = 100
 PAPERLESS_MAX = 600  # höchstens so viele Treffer der Suche prüfen
 DRIVE_MAX_DATEIEN = 400
+DRIVE_MAX_GROESSE = 150 * 1024 * 1024  # bis 1.46.1 15 MB – große Scans fehlten still
 
 # Lange Läufe zwischendurch speichern (je so viele neu gelesene Dokumente), damit ein Neustart den Fortschritt nicht verliert
 ZWISCHENSPEICHERN_JE = 10

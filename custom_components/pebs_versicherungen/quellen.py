@@ -27,6 +27,7 @@ from . import finanzguru
 from .const import (
     DRIVE_ENDUNGEN,
     DRIVE_MAX_DATEIEN,
+    DRIVE_MAX_GROESSE,
     DRIVE_TIEFE,
     IMAP_DOMAIN,
     IMAP_MAX_NEU,
@@ -200,9 +201,10 @@ async def _propfind_text(session: Any, zugang: dict[str, Any], pfad: str) -> tup
 
 
 async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str],
-                       fehlend: list[str] | None = None) -> list[dict[str, Any]]:
+                       fehlend: list[str] | None = None, gross: list[str] | None = None) -> list[dict[str, Any]]:
     """PDF-/Textdateien und Finanzguru-Exporte unter den Ordnern (bis DRIVE_TIEFE Ebenen). Ordner, die es nicht (mehr)
-    gibt, kommen nach ``fehlend`` – ein Fehler ist es erst, wenn keiner der Ordner da ist."""
+    gibt, kommen nach ``fehlend`` – ein Fehler ist es erst, wenn keiner der Ordner da ist. ``gross`` (ab 1.46.2): Dateien
+    über DRIVE_MAX_GROESSE."""
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
     wurzel_pfad = urlsplit(zugang["url"]).path.rstrip("/")
     dateien: list[dict[str, Any]] = []
@@ -230,7 +232,10 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
             if e["ordner"]:
                 if tiefe + 1 < DRIVE_TIEFE:
                     offen.append((e["pfad"].rstrip("/"), tiefe + 1))
-            elif e["pfad"].lower().endswith(DRIVE_ENDUNGEN) and 0 < e["groesse"] <= 15 * 1024 * 1024:
+            elif e["pfad"].lower().endswith(DRIVE_ENDUNGEN) and e["groesse"] > DRIVE_MAX_GROESSE:
+                if gross is not None:
+                    gross.append(e["pfad"])
+            elif e["pfad"].lower().endswith(DRIVE_ENDUNGEN) and e["groesse"] > 0:
                 dateien.append(e)
             elif finanzguru.ist_export(e["pfad"]) and 0 < e["groesse"] <= finanzguru.MAX_GROESSE:
                 dateien.append(e)  # Finanzguru-Export (Excel) – wird gesondert gelesen

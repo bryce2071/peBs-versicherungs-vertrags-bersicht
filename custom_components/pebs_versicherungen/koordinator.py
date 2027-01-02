@@ -430,7 +430,8 @@ class Uebersicht:
                 return
         fehlend: list[str] = []
         try:
-            dateien = await quellen.webdav_liste(self.hass, zugang, ordner, fehlend)
+            gross: list[str] = []
+            dateien = await quellen.webdav_liste(self.hass, zugang, ordner, fehlend, gross)
         except (quellen.QuellenFehler, TimeoutError, OSError) as err:
             meldungen.append(f"Synology Drive: {err}")
             self.status["quellen"]["drive"] = {"zustand": "fehler", "text": str(err)}
@@ -438,6 +439,8 @@ class Uebersicht:
         for o in fehlend:
             meldungen.append(f"Synology Drive: Ordner „{o}“ gibt es nicht (mehr)"
                              + (" – in den Einstellungen austragen." if o in eingetragen else "."))
+        for p in gross:
+            meldungen.append(f"Synology Drive {p}: zu groß zum Lesen")
         exporte = [d for d in dateien if finanzguru.ist_export(d["pfad"])]
         dateien = [d for d in dateien if not finanzguru.ist_export(d["pfad"])]
         await self._finanzguru(zugang, exporte, meldungen)
