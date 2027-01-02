@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_versicherungen"
 NAME = "peBs Versicherungen & Verträge"
-VERSION = "1.44.0"
+VERSION = "1.45.0"
 REPO = "https://github.com/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)

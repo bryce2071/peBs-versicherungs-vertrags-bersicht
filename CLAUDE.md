@@ -1,5 +1,10 @@
 # Hinweise für Claude
 
+**Erster Schritt bei jeder Änderung** (Regel des Nutzers vom 2.1.2027): die Prüfliste durchgehen – `docs/pruefliste.md` im Repo
+peBs-ha-assistent. Sind alle festen Regeln in dieser Karte enthalten und richtig umgesetzt, und stimmen die Hilfetexte hinter dem
+Fragezeichen noch? Was fehlt oder falsch ist, gleich mit ändern und ihm danach sagen. Schnellprüfung (zeigt nur Abweichungen):
+`python werkzeuge/karten_pruefen.py <Repo-Ordner>` im Repo peBs-ha-assistent.
+
 ## Versionsnummern und Releases
 
 - Umbenannt am 28.12.2026: Das Repo hieß bis dahin `peBs-versicherungs-vertrags-bersicht`. GitHub leitet alte Adressen weiter; der Marketplace
@@ -11,7 +16,7 @@
   - `custom_components/pebs_versicherungen/frontend/pebs-versicherungen-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-versicherungs-vertrags-uebersicht/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo. Den Neustart nie selbst auslösen, sondern in die Neustart-Zentrale eintragen (`pebs_logs_auswertung.neustart`: vor der Installation `aktion: arbeite`, danach `aktion: wunsch`; Regel seit 29.12.2026).
 - Andere Chats arbeiten parallel an diesem Repo: vor dem Push `git fetch`. Liegt `main` weiter, darauf rebasen und die
   Nummer über den neuesten Tag heben (am 7.12.2026 wurde so aus 1.4.1 die 1.5.1, weil inzwischen 1.5.0 erschienen war).
 - Vor dem Neustart prüfen, ob gerade ein Update installiert wird oder ein Backup läuft (Wunsch des Nutzers) – dann warten
@@ -138,7 +143,8 @@ Gelten weiter; beim Umbau von `auslesen.py`/`vertraege.py` erhalten (Tests in `t
   auf die NAS); holt die Datei mit dem WebDAV-Zugang. Kurzform = `vertraege.datei_id` (base64url), der Name dahinter ist
   nur für Downloads (Karte: `sicherName`); `Content-Disposition` mit ASCII-`filename` (`vertraege.dateiname_ascii`) und
   `filename*`. Karte: `_linksSignieren` (WS `auth/sign_path`, `LINK_GUELTIG_S` = 6 h, nur für Administratoren),
-  Links an Titel (`_dateiTitel`) und Ordnerzeile (`_dateiPfad`). `_dateiOeffnen`: im Browser normaler Link in neuem Tab;
+  Links an Titel (`_dateiTitel`) und Ordnerzeile (`_dateiPfad`). Seit 1.42.0 öffnet die
+  gemeinsame Ansicht des Assistenten PDFs, Bilder und Text (`_ansehenDatei`); nur ohne ihn gilt `_dateiOeffnen`: im Browser normaler Link in neuem Tab;
   in der Android-App (`window.externalApp` bzw. User-Agent „Home Assistant/“) `location.assign` – ein Link mit
   `target="_blank"` tat dort nichts; die App gibt die Adresse an den Browser weiter bzw. lädt die Datei herunter.
 - Diagnose dazu: `datei_abrufe` (letzte 20 Abrufe: Zeit, Programm, Ergebnis – ohne Dateinamen) im Dienst `daten` und in
@@ -575,3 +581,17 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   bekommt den Doppelpfeil) und `.orte`; beim Antippen `.umschalten(el, () => html)`, nach jedem Zeichnen und vor dem Anbinden der
   Klicks `.zeichnen()`, beim Wechsel des Reiters `.leeren()`.
 - Aktion `reiter-hier`: blendet `_tab_<name>()` an Ort und Stelle ein.
+
+## Volle Breite
+
+Regel des Nutzers (30.12.2026) für alle peBs-Karten: Die Karte nutzt immer die ganze Breite, passend zum Gerät. Keine feste
+Höchstbreite (`max-width` in Pixeln) und kein `margin: 0 auto` am äußeren Rahmen (`:host`, `ha-card`, äußerster Behälter); begrenzt
+werden dürfen nur Teile im Inneren. Steht eine Karte allein auf einer Ansicht, gehört sie in eine Ansicht vom Typ `panel`.
+In der Karte hinter dem Fragezeichen erklärt („Volle Breite“).
+
+## Keine Zeile still weglassen (ab 1.45.0)
+
+- Grundregel des Nutzers (2.1.2027) für jedes Einlesen in jeder peBs-Integration: nie eine nicht lesbare Zeile weglassen, ohne es zu
+  sagen. `finanzguru.py` ist wieder dieselbe Datei wie in peBs Kontoauszüge (Stand 1.65.0; einziger Unterschied hier: `umbuchung` in `auszuege`); `lesen` liefert `nicht_uebernommen`.
+- `_finanzguru_lesen` gibt die Anzahl als `nicht_lesbar` weiter (Status der Quelle, Karte orange beim Export). Gefragt wird nur in
+  peBs Kontoauszüge (Gruppe `import_zeilen` im Berater); eine dort ergänzte Buchung kennt diese Integration nicht.

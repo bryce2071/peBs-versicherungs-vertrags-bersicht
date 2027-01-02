@@ -41,7 +41,8 @@ estimated saving. German user interface. Not financial, tax or insurance advice.
   Entscheidung nötig (keinem Vertrag zugeordnet, Vertrag nur aus einem Angebot bekannt oder unklar) – mit Grund.
   Offene Dokumente stehen oben, ihre Zahl steht rot am Tab. Dateien aus Synology Drive öffnen sich per Klick auf
   den Namen oder die Ordnerzeile über Home Assistant (nur für Administratoren, nur von der Integration gelesene
-  Dateien): im Browser in einem neuen Tab, in der Android-App im Browser des Handys bzw. als Download. Läuft nach
+  Dateien): PDFs, Bilder und Textdateien gleich in der Karte groß (Zoom, Drucken – mit peBs Assistent ab 1.122), ohne ihn in
+  einem neuen Tab, in der Android-App im Browser des Handys bzw. als Download. Läuft nach
   einem Update noch die alte Karte, zeigt sie einen Hinweis mit „Neu laden“.
   Jedes Dokument lässt sich von Hand einem Vertrag zuordnen oder ignorieren – „übernehmen“ erscheint, sobald die
   Auswahl geändert wurde. Übersichten lassen sich nur ignorieren, nicht einem einzelnen Vertrag zuordnen.

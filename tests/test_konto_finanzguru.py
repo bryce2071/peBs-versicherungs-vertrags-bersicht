@@ -1,6 +1,8 @@
 """Finanzguru-Export als Kontoquelle: Zuordnung zu Verträgen, doppelte Abbuchungen, Krypto (erfundene Daten)."""
 
-from custom_components.pebs_versicherungen import auslesen, konto, krypto
+from test_finanzguru import xlsx, z
+
+from custom_components.pebs_versicherungen import auslesen, finanzguru, konto, krypto
 
 
 def _vertrag(vid, nummer):
@@ -45,3 +47,13 @@ def test_kaeufe_ohne_bestaetigung():
               {"zeit": "2026-10-21T08:00:00", "art": "kauf", "gesamt_eur": 100.0, "menge": 0.0013}]
     zahlungen = [_zahlung("2026-02-02", 300.0), _zahlung("2026-02-02", 200.0), _zahlung("2026-10-23")]
     assert krypto.ohne_bestaetigung(kaeufe, zahlungen) == [_zahlung("2026-02-02", 200.0)]
+
+
+def test_unlesbare_zeile_wird_gezaehlt():
+    """Grundregel ab 1.45.0: nie still weglassen – die Zahl geht an die Karte."""
+    zeile = z("2026-05-04", 12.5, "Muster GmbH")
+    kaputt = list(zeile)
+    kaputt[3] = "##"
+    erg = finanzguru.lesen(xlsx([zeile, kaputt]))
+    assert len(erg["buchungen"]) == 1 and erg["nicht_uebernommen"] == 1
+    assert "Betrag nicht lesbar" in erg["probleme"][0]["gruende"][0]

@@ -498,7 +498,7 @@ class Uebersicht:
         self.finanzguru = {"pfad": datei["pfad"], "geaendert": stand, **erg}
         self.status["quellen"]["finanzguru"] = {"zustand": "ok", "datei": datei["pfad"].rsplit("/", 1)[-1],
                                                 "stand": erg["stand"], "buchungen": erg["anzahl"],
-                                                "konten": erg["konten"]}
+                                                "konten": erg["konten"], "nicht_lesbar": erg["nicht_lesbar"]}
 
     async def _kontoauszuege_kapital(self) -> None:
         """Ohne Finanzguru-Export: Zinsen, Dividenden und einbehaltene Steuern aus peBs Kontoauszüge holen (Dienst
@@ -1130,6 +1130,7 @@ def _finanzguru_lesen(inhalt: bytes, pfad: str) -> dict[str, Any]:
     stand = finanzguru.stand(buchungen, pfad)
     konten = finanzguru.konten(buchungen, stand)
     return {"stand": stand, "anzahl": len(buchungen), "konten": len(konten),
+            "nicht_lesbar": roh["nicht_uebernommen"],  # nie still weglassen: die Karte nennt sie, gefragt wird in peBs Kontoauszüge
             "konten_liste": [{f: k.get(f) for f in ("name", "von", "bis", "kontostand", "buchungen")} for k in konten],
             "auszuege": finanzguru.auszuege(buchungen, stand), "krypto": finanzguru.krypto_zahlungen(buchungen),
             "kapital": freistellung.kapital_buchungen(buchungen)}
