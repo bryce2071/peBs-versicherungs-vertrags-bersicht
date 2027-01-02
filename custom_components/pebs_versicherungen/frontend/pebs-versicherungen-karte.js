@@ -15,7 +15,7 @@
  * Tarife mit versicherten Risiken; der Originalwortlaut kommt beim Aufklappen über den Dienst tarif_text.
  * Übersicht: ein Befund antippen springt in die Prüfung – bündig unter der Kopfleiste von Home Assistant.
  */
-const VERSION = "1.46.0";
+const VERSION = "1.46.1";
 const DOMAIN = "pebs_versicherungen";
 const STATUS_SENSOR = "sensor.pebs_versicherungen_status";
 // peBs Familienaufgaben: Karte (Formular „Neue Aufgabe“ für andere Karten) und Sensor mit dem Link auf ihre Seite
@@ -1894,6 +1894,49 @@ PebsFuerDich.ARTEN = { nichts: "mdi:check-circle-outline", kann: "mdi:pencil-out
 PebsFuerDich.gebunden = new WeakSet();
 // ------------------------------------------------------------------ Ende „Für dich“
 
+// ------------------------------------------------------------------ Reiterleiste halten (gleich in allen peBs-Karten damit)
+// Passt die Reiterleiste nicht ganz ins Bild, rollt sie waagerecht. Zeichnet die Karte alles neu, ist die Leiste ein neues
+// Element und stünde wieder am Anfang – der gerade angetippte Reiter wäre nicht mehr zu sehen. Der Baustein merkt sich, wie
+// weit sie gerollt ist, und setzt das vor dem nächsten Bild wieder ein. Nach einem Wechsel des Reiters (auch durch einen
+// Sprung) rollt er nur so weit, dass der gewählte ganz zu sehen ist.
+// Einbinden: PebsReiter.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
+const PebsReiter = {
+  gebunden: new WeakSet(),
+
+  anbinden(wurzel, auswahl = ".tabs") {
+    if (!wurzel || PebsReiter.gebunden.has(wurzel) || typeof MutationObserver === "undefined" || typeof wurzel.addEventListener !== "function") return;
+    PebsReiter.gebunden.add(wurzel);
+    let leiste = null; // die Leiste, die gerade im Bild ist
+    let links = 0; // wie weit sie gerollt ist
+    let reiter = ""; // der gewählte Reiter
+    let bild = 0;
+    const halten = (nochmal = true) => {
+      const l = wurzel.querySelector(auswahl);
+      if (!l) return;
+      const an = l.querySelector('.an, .aktiv, [aria-selected="true"]');
+      const name = an ? an.dataset.tab || an.dataset.wert || an.dataset.aktion || an.textContent : "";
+      if (l === leiste && name === reiter) return;
+      if (!l.clientWidth) { // ha-card zeigt ihren Inhalt erst im nächsten Schritt
+        if (nochmal && !bild) bild = requestAnimationFrame(() => { bild = 0; halten(false); });
+        return;
+      }
+      if (l !== leiste) { leiste = l; l.scrollLeft = links; }
+      if (name !== reiter) {
+        reiter = name;
+        const r = l.getBoundingClientRect(), a = an?.getBoundingClientRect();
+        if (a && a.left < r.left + 12) l.scrollLeft -= r.left + 12 - a.left;
+        else if (a && a.right > r.right - 12) l.scrollLeft += a.right - r.right + 12;
+      }
+      links = l.scrollLeft;
+    };
+    try {
+      wurzel.addEventListener("scroll", (ev) => { if (ev.target === leiste) links = leiste.scrollLeft; }, { passive: true, capture: true });
+      new MutationObserver(() => halten()).observe(wurzel, { childList: true, subtree: true });
+    } catch (_e) { /* Tests ohne echtes DOM: ohne Halt */ }
+  },
+};
+// ------------------------------------------------------------------ Ende „Reiterleiste halten“
+
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
 // drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
@@ -3200,6 +3243,7 @@ class PebsVersicherungenKarte extends HTMLElement {
     PebsPosition.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tooltip" });
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsReiter.anbinden(this.shadowRoot); // Reiterleiste bleibt beim Neuzeichnen, wo sie ist
     PebsFuerDich.anbinden(this.shadowRoot); // Kasten „Für dich“ unter Abschnitten, die nur etwas auflisten
     PebsAuswahl.anbinden(this.shadowRoot, 'select.st-wahl, select[name="sparte"]'); // helles Feld mit Liste
     PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
@@ -3604,7 +3648,7 @@ class PebsVersicherungenKarte extends HTMLElement {
       "<b>Groß ansehen und drucken (neu in 1.42):</b> Dokumente zu einem Vertrag (aus Paperless und aus Synology Drive) öffnen beim Antippen gleich hier groß statt in einem neuen Fenster; „In Paperless“ steht in der Ansicht. Dort gibt es Plus und Minus, zwei Finger zum Zoomen und „Drucken“: Das schickt es direkt an den Drucker zu Hause (Schwarzweiß voreingestellt; Farbe, Seiten und Exemplare wählst du vorher), gespeichert wird nichts. Das Kreuz oder die Zurück-Taste schließt die Ansicht, du bist wieder an derselben Stelle. Braucht den peBs Assistenten (ab 1.122). <b>Neu in 1.43:</b> Auch das Drucker-Symbol oben zeigt die Übersicht so – als Seiten, die direkt auf deinem Drucker herauskommen, auch aus der App am Handy. Das braucht den peBs Assistenten ab 1.124.",
       "<b>Zuletzt aktualisiert (neu in 1.29):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Aktualisieren:</b> Drückst du oben „Aktualisieren“, dreht sich das ⟳ und ein Lichtstreifen läuft über den Knopf („Wird aktualisiert …“), bis alle Dokumente neu geholt und geprüft sind. Danach steht dort kurz „Aktualisiert“ mit ✓ (grün) – klappt es nicht, „Nicht aktualisiert“ (rot) mit dem Grund darunter. Holt die Integration gerade von selbst Dokumente (Zeitplan), dreht sich der Knopf ebenfalls.",
-      "<b>Ansicht bleibt stehen (neu in 1.22):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
+      "<b>Ansicht bleibt stehen (neu in 1.22):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest. <b>Neu in 1.46.1:</b> Passt die Leiste mit den Reitern nicht ganz ins Bild, bleibt auch sie, wo du sie hingeschoben hast – vorher sprang sie beim Antippen an den Anfang zurück.",
     ]);
   }
 
